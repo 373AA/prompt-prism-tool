@@ -68,7 +68,7 @@ HuggingFace 直连慢的话，域名换成 `hf-mirror.com` 一般能跑满带宽
 - 本地有未提交的改动时不会闷头覆盖，先问一次；改过的文件备份到 `backup\<时间戳>\` 再对齐远端
 - 更新完自动重启服务，窗口不用关
 
-exe 里带了 Python 运行时和 onnxruntime，目标机器不用另装 Python。`launcher.py` 和 `updater.py` 就是它的源码，更新时同样会被覆盖。
+exe 里带了 Python 运行时和 onnxruntime，目标机器不用另装 Python。`updater.py` 在磁盘上，更新时会被一起覆盖；`launcher.py` 是打 exe 时编译进去的，改了它得重新打包才生效。
 
 exe 138 MB，不进仓库——clone 下来后双击 `打包exe.bat` 自己打一个，或者直接用下面的脚本方式。
 
