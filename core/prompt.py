@@ -159,6 +159,78 @@ def build_messages(system: str, user_text: str, images: list[str]) -> list[dict]
     ]
 
 
+# ---------------------------------------------------------------- 锚定替换（第二轮）
+SWAP_SYSTEM = """你是提示词改写器，只做替换，不做创作。
+用户会给一份已经写好的英文提示词，和一份目标角色锚定信息。
+你的唯一任务是按要求替换人物身份、服装，其余句子（姿势、手部、构图、景别、机位、背景、光影、道具）逐字保留，
+不重写、不润色、不增删场景细节，也不要输出复核卡或解释。
+只输出一个 ```text 代码块，里面是替换后的完整英文提示词，块外不写任何文字。"""
+
+_SWAP_TASK = {
+    "整套换人": ("整套换人：人物身份按「角色公共描述」重写，原提示词里的发色、瞳色、肤色、兽耳、角、翼、尾、"
+             "纹身、耳机等旧身份特征全部删除；服装按「默认服装描述」整段重写，旧服装、配饰、鞋袜一并删除。"
+             "只给了服装触发词、没有服装描述时，保留该触发词，其余穿戴维持原样。"),
+    "只换头保原衣": ("只换头保原衣：按「角色公共描述」重写人物身份，旧发色、瞳色、兽耳、角、翼、尾等旧身份特征删除；"
+                "服装、配饰、鞋袜、体型逐字保留原提示词。"),
+    "只换衣保原脸": ("只换衣保原脸：按「默认服装描述」整段重写穿戴与配饰，旧服装、鞋袜一并删除；"
+                "人物身份、发色、瞳色、体型逐字保留原提示词。"),
+}
+
+
+def anchor_active(anchor: dict | None) -> bool:
+    """只填了「接管范围」不算启用，必须真填了角色或服装内容。"""
+    a = anchor or {}
+    return any(str(a.get(k) or "").strip() for k in
+               ("trigger", "character", "outfit_trigger", "outfit", "position"))
+
+
+def build_swap(target: str, prev_en: str, anchor: dict | None = None, n_images: int = 1) -> str:
+    """第二轮的 user：拿第一轮的英文，只做身份/服装替换。"""
+    label = TARGETS.get(target, {}).get("label", target)
+    a = anchor or {}
+
+    def _v(k: str) -> str:
+        return str(a.get(k) or "").strip()
+
+    scope = _v("scope")
+    task = _SWAP_TASK.get(scope) or (
+        "按下面填了哪几栏来换：填了角色触发词或角色公共描述就换身份，填了服装触发词或默认服装描述就换服装；"
+        "没填的槽位逐字保留原提示词。")
+    return f"""【目标底模】：{label}
+【原图】：附件是原图，共 {n_images} 张，只用来核对姿势、构图、景别、背景、光影和可见性，不要据此改词。
+
+【第一轮英文提示词（待替换）】：
+{prev_en.strip()}
+
+【目标角色 LoRA 锚定信息】
+接管范围：{scope or '（未指定，按填了哪几栏判断）'}
+触发词：{_v('trigger')}
+角色公共描述：{_v('character')}
+服装触发词：{_v('outfit_trigger')}
+默认服装描述：{_v('outfit')}
+锚定目标位置：{_v('position')}
+
+【本次任务】
+{task}
+
+【硬性要求】
+1. 触发词按原样嵌入所属人物的分句，保留大小写和下划线；触发词为空就只用描述写，不许编造角色名或作品名。
+2. 保持原提示词的语法体系（散文就一直散文，标签串就一直标签串）与句子顺序，替换处之外逐字照抄。
+3. 不许出现质量词、评分词、否定词、权重写法和调用语法。
+4. 只输出一个 ```text 代码块。"""
+
+
+def extract_swap(raw: str) -> str:
+    """从第二轮输出里拿英文提示词：优先代码块，其次纯英文行。"""
+    text = raw or ""
+    blocks = [b.strip() for b in re.findall(r"```[a-zA-Z]*\s*\n(.*?)```", text, re.S) if b.strip()]
+    if blocks:
+        en = [b for b in blocks if _is_english_block(b)]
+        return _clip_prompt(max(en or blocks, key=len))
+    lines = [l.strip() for l in text.splitlines() if l.strip() and _is_english_block(l)]
+    return _clip_prompt(" ".join(lines)) if lines else ""
+
+
 # ---------------------------------------------------------------- 解析输出
 _SEC_HEAD = re.compile(
     r"^\s*#{0,4}\s*\*{0,2}\s*([1-8])\s*[.、．)]\s*(.{0,40}?)\s*\*{0,2}\s*$")

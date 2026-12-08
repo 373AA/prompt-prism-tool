@@ -6,6 +6,13 @@ from pathlib import Path
 PORT = 18899
 ROOT = Path(__file__).resolve().parent
 IMG = ROOT / "output" / "images" / "035143_tagger.jpg"
+MODE1 = "--mode1" in sys.argv
+META1 = ("A detailed illustration of a young woman standing full body against a plain white "
+         "background. She has very long aqua twin tails tied with black ribbons, aqua eyes, a "
+         "confident smile, and a black headset with red accents on her head. She wears a "
+         "sleeveless white collared shirt with a teal necktie, detached black sleeves with teal "
+         "trim, a black pleated skirt with teal edging, black thigh-high socks and black boots. "
+         "Clean lineart, flat cel shading, high contrast, vibrant colors.")
 
 ANCHOR = {
     "scope": "整套换人",
@@ -47,8 +54,10 @@ def main():
 
         b64 = base64.b64encode(IMG.read_bytes()).decode()
         body = {
-            "mode": "mode2", "target": "krea2", "backend": "api", "keep": False,
-            "images": ["data:image/jpeg;base64," + b64], "meta": "", "prev_en": "",
+            "mode": "mode1" if MODE1 else "mode2", "target": "krea2", "backend": "api",
+            "keep": False,
+            "images": ["data:image/jpeg;base64," + b64],
+            "meta": META1 if MODE1 else "", "prev_en": "",
             "meta_source": "raw", "pure": False, "char_api": False, "anchor": ANCHOR,
         }
         r = post("/api/run", body)
@@ -61,6 +70,9 @@ def main():
             if st == "done":
                 res = p.get("result") or {}
                 print("\n===== 用时 %.1fs =====" % (time.time() - t0))
+                logs = [l for l in (p.get("log") or []) if "第二轮" in l or "替换" in l or "锚定" in l]
+                print("LOG:", "\n     ".join(logs))
+                print("anchor_applied:", res.get("anchor_applied"))
                 print("CARD:\n" + (res.get("card") or "")[:1200])
                 print("\nPROMPT:\n" + (res.get("prompt") or ""))
                 break

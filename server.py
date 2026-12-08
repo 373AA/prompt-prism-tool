@@ -310,12 +310,19 @@ def run_job(job_id: str, req: dict) -> None:
             except Exception as e:  # noqa: BLE001
                 job["log"].append(f"反推失败，退回纯图模式：{type(e).__name__}: {e}")
 
+        # 锚定只在最后单独跑一轮：第一轮照常按原图反推，先把画面事实拿准
+        anchor_req = req.get("anchor") or {}
+        anchor_on = prompt.anchor_active(anchor_req)
+        first_anchor = {} if anchor_on else anchor_req
+        if anchor_on:
+            job["log"].append("锚定已启用：第一轮照常反推，最后单独跑一轮替换")
+
         user_text = prompt.build_user(
             mode if mode != "mode1" or (meta_text and meta_src == "raw") else "mode2",
             target,
             meta=meta_text,
             prev_en=req.get("prev_en") or "",
-            anchor=req.get("anchor") or {},
+            anchor=first_anchor,
             n_images=len(images),
             meta_src=meta_src,
             consensus_only=bool(tconf.get("consensus_only")) and meta_src == "tagger",
@@ -323,7 +330,7 @@ def run_job(job_id: str, req: dict) -> None:
         )
         if mode == "mode3":
             user_text = prompt.build_user("mode3", target, prev_en=req.get("prev_en") or "",
-                                          anchor=req.get("anchor") or {}, n_images=len(images))
+                                          anchor=first_anchor, n_images=len(images))
         messages = prompt.build_messages(system, user_text, images)
         job["log"].append(f"system {len(system)} 字符 / 图片 {len(images)} 张 / 后端 {backend}")
 
@@ -374,6 +381,28 @@ def run_job(job_id: str, req: dict) -> None:
         })
         if not res["prompt"]:
             job["warnings"].append("没从输出里提到第 8 段代码块，看原始输出")
+
+        # 锚定放到最后单独跑一轮：第二轮只做身份/服装替换
+        if anchor_on and res.get("prompt"):
+            try:
+                stage("按锚定替换")
+                stage1 = res["prompt"]
+                swap_user = prompt.build_swap(target, stage1, anchor_req, n_images=len(images))
+                swap_msgs = prompt.build_messages(prompt.SWAP_SYSTEM, swap_user, images[:1])
+                job["log"].append(f"第二轮：只做锚定替换（第一轮 {len(stage1)} 字）")
+                out2 = llm.chat_stream(base_url, key, model_name, swap_msgs, cfg, on_delta)
+                new_en = prompt.extract_swap(out2["text"])
+                if new_en:
+                    res["prompt_stage1"] = stage1
+                    res["prompt"] = new_en
+                    res["anchor_applied"] = True
+                    job["log"].append(f"替换完成：{len(stage1)} → {len(new_en)} 字")
+                else:
+                    job["warnings"].append("第二轮没解析出英文，保留第一轮结果")
+            except Exception as e:  # noqa: BLE001
+                job["warnings"].append(f"锚定替换失败，保留第一轮：{type(e).__name__}: {e}")
+                job["log"].append("!! 第二轮失败：" + traceback.format_exc(limit=2))
+
         job["result"] = res
         job["stage"] = "完成"
         job["status"] = "done"

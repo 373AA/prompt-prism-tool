@@ -1162,6 +1162,10 @@ function render(r, p){
                   ? ` · ${r.tagger.run_mode === 'serial' ? '串联' : '并发'}` : '')
               + (r.tagger.dropped ? ` · 只喂共识，丢弃 ${r.tagger.dropped} 条` : '')
             : ''));
+  if(r.anchor_applied){
+    $('#promptMeta').textContent += ' · 已按锚定替换（1–7 段是原图诊断）';
+    $('#promptTitle').textContent += '（换人后）';
+  }
   $('#promptTxt').textContent = r.prompt || '（没提取到，点下面原始输出看）';
 
   // 角色：主链路也会读一次（本地 tagger 的 category=4 → 豆包兜底），读不出来就明确标空
@@ -1188,7 +1192,9 @@ function render(r, p){
     `<div class="sec"><b>${s.n}. ${esc(s.title||'')}</b>${esc(s.body||'').replace(/\n/g,'<br>')}</div>`
   ).join('') || '<div class="sec" style="color:#8b93a1">模型没按八段输出，看原始输出</div>';
   $('#cardTxt').textContent = r.card || '（无）';
-  $('#rawTxt').textContent = r.raw || '';
+  $('#rawTxt').textContent = (r.raw || '')
+    + (r.anchor_applied && r.prompt_stage1
+        ? '\n\n【第一轮英文（替换前，第 1–7 段诊断对应这份）】\n' + r.prompt_stage1 : '');
   $('#promptTxt').dataset.prompt = r.prompt || '';
 
   // 全链路自动反推淘汰掉的那批，摆在提示词卡里，能看能复制
