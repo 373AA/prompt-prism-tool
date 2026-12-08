@@ -11,6 +11,8 @@ config.local.json
 *.safetensors
 models/
 taggers/
+# 额外的反推模型目录（本机路径），不进仓库
+taggers.extra.txt
 # 向导装下来的运行体（llama-server + 全套 dll，约 1.4 GB）
 bin/
 

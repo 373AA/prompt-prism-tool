@@ -12,6 +12,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import time
 from pathlib import Path
 
@@ -26,14 +27,39 @@ from PIL import Image
 
 _ROOT = Path(__file__).resolve().parent.parent
 
-# 包内 taggers\ 优先，这样分发包自带权重也能被扫到；
-# 下面两条是本机 ComfyUI 插件目录，换机器不存在时会被 scan() 直接跳过。
+# 包内 taggers\ 始终扫描；额外的模型目录写在仓库外的 taggers.extra.txt（每行一个，
+# # 开头是注释），或设环境变量 LULU_TAGGER_DIRS（分号分隔）。都不配就只扫包内。
+def _extra_dirs() -> list[str]:
+    out: list[str] = []
+    f = _ROOT / "taggers.extra.txt"
+    if f.is_file():
+        try:
+            for line in f.read_text(encoding="utf-8").splitlines():
+                s = line.strip()
+                if s and not s.startswith("#"):
+                    out.append(s)
+        except OSError:
+            pass
+    out += [s.strip() for s in os.environ.get("LULU_TAGGER_DIRS", "").split(";") if s.strip()]
+    return list(dict.fromkeys(out))
+
+
+def _sid_for(path: str) -> str:
+    """按目录名还原 id 前缀，让已有配置里的 wd14:: / booru:: 能对上。"""
+    low = str(path).lower()
+    if "wd14" in low or "eva02" in low:
+        return "wd14"
+    if "booru" in low or "pixai" in low:
+        return "booru"
+    return "extra"
+
+
 DEFAULT_SOURCES = [
     {"id": "wd14", "name": "内置权重", "dir": str(_ROOT / "taggers"), "by_kind": True},
-    {"id": "wd14", "name": "WD14-Tagger",
-     "dir": r"D:\Base版\ComfyUI-aki-v2\ComfyUI\custom_nodes\ComfyUI-WD14-Tagger\models"},
-    {"id": "booru", "name": "Booru-Tagger",
-     "dir": r"D:\Base版\ComfyUI-aki-v2\ComfyUI\custom_nodes\ComfyUI-Booru-Tagger\models"},
+    *[
+        {"id": _sid_for(d), "name": Path(d).parent.name or "自定义目录", "dir": d}
+        for d in _extra_dirs()
+    ],
 ]
 
 # 包内目录是混装的，按模型类型还原 id 前缀，好跟已有配置对上
