@@ -62,8 +62,8 @@ curl http://127.0.0.1:8792/api/env/catalog  # 可下载清单（含是否已装�
 |---|---|---|---|
 | 出提示词 · 必需 | `QwenPaw-Flash-9B-heretic-MTP` 的 `Q6_K` + 同仓库 `mmproj-*.gguf` | [daydreamwarrior/QwenPaw-Flash-9B-heretic-MTP-GGUF](https://huggingface.co/daydreamwarrior/QwenPaw-Flash-9B-heretic-MTP-GGUF) | **mmproj 必须一起下**，少了读不了图，报错只有一句 `image input is not supported`。16G 显存实测占 11.75 GB |
 | 推理后端 · 必需 | `llama-server.exe` + 同包 dll | [llama.cpp releases](https://github.com/ggml-org/llama.cpp/releases) | N 卡挑 `win-cuda-x64-*`，解压即用。CUDA 运行库在包里，不用另装 |
-| 反推模型 · A | `model.onnx` + `selected_tags.csv` | [SmilingWolf/wd-eva02-large-tagger-v3](https://huggingface.co/SmilingWolf/wd-eva02-large-tagger-v3) | 1.26 GB + 308 kB，改名成 `wd-eva02-large-tagger-v3.onnx` / `.csv`，放同一目录 |
-| 反推模型 · B | `model.onnx` + 配套 csv | [deepghs/pixai-tagger-v0.9-onnx](https://huggingface.co/deepghs/pixai-tagger-v0.9-onnx) | 1.2 GB，改名成 `pixai-tagger-v0.9.onnx` / `.csv` |
+| 反推模型 · A | `model.onnx` + `selected_tags.csv` | [SmilingWolf/wd-eva02-large-tagger-v3](https://huggingface.co/SmilingWolf/wd-eva02-large-tagger-v3) | 1.26 GB + 308 kB。两个文件要改成**同名**（建议 `wd-eva02-large-tagger-v3.onnx` + 同名 `.csv`），放同一目录；不改名找不到配对，扫不到 |
+| 反推模型 · B | `model.onnx` + `selected_tags.csv` | [deepghs/pixai-tagger-v0.9-onnx](https://huggingface.co/deepghs/pixai-tagger-v0.9-onnx) | 1.2 GB。同样改成同名，而且**必须保留 `pixai-tagger-v0.9` 前缀**——代码靠文件名选 pixai 的预处理（灰底、取第 3 个输出）和 0.30 阈值，改成别的名字会按 WD14 跑，标签全乱 |
 
 HuggingFace 直连慢就把域名换 `hf-mirror.com`，一般能跑满带宽；ModelScope 上这两个 tagger 也有同名镜像。
 
@@ -73,6 +73,7 @@ HuggingFace 直连慢就把域名换 `hf-mirror.com`，一般能跑满带宽；M
 
 - `.gguf` 和 `mmproj` 丢进 `model_roots` 指的目录，面板点「重扫」就能看到
 - `.onnx` + 同名 `.csv` 丢进 `taggers\`；已经有自己的 ComfyUI 插件目录，就把路径一行一个写进 `taggers.extra.txt`（本机用的，不进仓库）
+- 名字不只是配对用的：`pixai-*` 走灰底 + 取第 3 个输出、`camie-*` 走 ImageNet 归一化、其余按 WD14（白底、NHWC、不除 255）。改名前先看一眼前缀
 
 ## 三条通道
 
