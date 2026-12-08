@@ -25,6 +25,16 @@ _TAIL = """
 5. 质量词、评分、分辨率、权重、画师名、否定词都不许进第 8 段。
 """
 
+# 目标角色锚定的执行要点。只在用户真填了锚定内容时拼进 user，避免空模板干扰。
+_ANCHOR_NOTE = """【锚定执行要点】
+1. 接管范围由上面的「接管范围」字段决定，不要自己改判；该字段为空时才逐槽判断。
+2. 整套换人：主体身份按「角色公共描述」重写，原图的发色、瞳色、肤色、兽耳、角、翼、尾等旧身份特征一并剥离，不得残留；候选标签串里识别出的原角色名、作品名同样不进入第 8 段。服装有「默认服装描述」就整段重写（含穿戴配饰）；只给了服装触发词、没有描述时，只保留该触发词，其余穿戴继承原图，不要凭空推测一套新衣。
+3. 只换头保原衣：只换身份，衣装、配饰、体型全部照抄原图。
+4. 只换衣保原脸：只换衣装，身份、发色瞳色、体型全部照抄原图。
+5. 触发词按原样嵌入所属人物的分句，保留大小写和下划线，权重写法和调用词不要带进来。
+6. 人数、画框、视角、姿势、神态、空间、环境光影和独立手持道具仍然取原图；旧裙摆被换掉时解除接触但保留手位指形。
+"""
+
 
 def build_system(skill_dir: str, target: str) -> str:
     root = Path(skill_dir)
@@ -49,12 +59,26 @@ def build_user(mode: str, target: str, meta: str = "", prev_en: str = "",
                char: dict | None = None) -> str:
     label = TARGETS.get(target, {}).get("label", target)
     a = anchor or {}
-    anchor_block = f"""【目标角色 LoRA 锚定信息（可选，无替换要求请留空）】
-触发词：{a.get('trigger', '')}
-角色公共描述：{a.get('character', '')}
-服装触发词：{a.get('outfit_trigger', '')}
-默认服装：{a.get('outfit', '')}
-锚定目标位置：{a.get('position', '')}"""
+
+    def _v(key: str) -> str:
+        return str(a.get(key) or "").strip()
+
+    scope = _v("scope")
+    # 只有真填了角色/服装内容才启用锚定；光有「接管范围」下拉不算
+    has_anchor = any(_v(k) for k in
+                     ("trigger", "character", "outfit_trigger", "outfit", "position"))
+    if has_anchor:
+        anchor_block = f"""【目标角色 LoRA 锚定信息（可选，无替换要求请留空）】
+接管范围：{scope or '（未指定，逐槽判断）'}
+触发词：{_v('trigger')}
+角色公共描述：{_v('character')}
+服装触发词：{_v('outfit_trigger')}
+默认服装描述：{_v('outfit')}
+锚定目标位置：{_v('position')}
+""" + _ANCHOR_NOTE
+    else:
+        anchor_block = """【目标角色 LoRA 锚定信息（可选，无替换要求请留空）】
+（本次未填写，不做角色替换，按原图如实还原。）"""
 
     if mode == "mode3":
         return f"""【目标底模】：{label}
@@ -96,7 +120,14 @@ def build_user(mode: str, target: str, meta: str = "", prev_en: str = "",
 
     c = char or {}
     ctag = str(c.get("tag") or "").strip()
-    if ctag:
+    # 锚定要换身份时，识别出的原图角色只能当参考，不能反过来命令模型沿用
+    swap_identity = bool(_v("trigger") or _v("character")) and scope != "只换衣保原脸"
+    if ctag and swap_identity:
+        extra = " / ".join(x for x in [c.get("character"), c.get("work")] if x)
+        char_block = (f"【原图角色（仅作参考）】：{ctag}" + (f"（{extra}）" if extra else "") + "\n"
+                      "本次已启用目标角色锚定，最终身份按【目标角色 LoRA 锚定信息】写，"
+                      "不要沿用这个原图角色名，也不要在第 8 段写回它的作品名或触发词。\n")
+    elif ctag:
         extra = " / ".join(x for x in [c.get("character"), c.get("work")] if x)
         char_block = (f"【角色（已识别）】：{ctag}" + (f"（{extra}）" if extra else "") + "\n"
                       "角色标签已经放在标签串最前面。第 8 段请沿用这个角色名，不要换成别的角色或写回 "

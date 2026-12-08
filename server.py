@@ -279,16 +279,26 @@ def run_job(job_id: str, req: dict) -> None:
                                 "character": "", "work": "",
                                 "api_err": f"{type(e).__name__}: {e}"}
                     job["char"] = char
+                    _an = req.get("anchor") or {}
+                    _swap = (bool((_an.get("trigger") or "").strip()
+                                  or (_an.get("character") or "").strip())
+                             and (_an.get("scope") or "").strip() != "只换衣保原脸")
                     if char.get("tag"):
-                        tr["tags"] = _put_char_first(tr["tags"], char["tag"],
-                                                     char.get("confidence") or 0)
-                        meta_text = ", ".join(t["tag"] for t in tr["tags"] if not t.get("dropped"))
-                        used_tagger["text"] = meta_text
-                        used_tagger["char"] = char
-                        job["log"].append(
-                            f"角色：{char['tag']}（来自 {char['from']}"
-                            + (f" / {char['work']}" if char.get("work") else "")
-                            + f" / {char.get('confidence')}）")
+                        if _swap:
+                            # 锚定要换身份：识别出的原角色只能当参考，不能顶到标签串最前面
+                            job["log"].append(
+                                f"角色：原图识别为 {char['tag']}（来自 {char['from']}），"
+                                "但已启用换身份锚定，只作为参考，不写入候选标签首位")
+                        else:
+                            tr["tags"] = _put_char_first(tr["tags"], char["tag"],
+                                                         char.get("confidence") or 0)
+                            meta_text = ", ".join(t["tag"] for t in tr["tags"] if not t.get("dropped"))
+                            used_tagger["text"] = meta_text
+                            used_tagger["char"] = char
+                            job["log"].append(
+                                f"角色：{char['tag']}（来自 {char['from']}"
+                                + (f" / {char['work']}" if char.get("work") else "")
+                                + f" / {char.get('confidence')}）")
                     else:
                         job["log"].append("角色：未识别，标记为空"
                                           + (f"（{char.get('api_err')}）" if char.get("api_err") else ""))

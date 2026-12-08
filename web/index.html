@@ -34,6 +34,7 @@
     width:100%;background:var(--field);border:1px solid var(--line);border-radius:8px;
     color:var(--fg);font:13px/1.65 inherit;padding:9px 11px;outline:none}
   textarea{min-height:86px;resize:vertical}
+  #aChar,#aOutfit{min-height:52px}
   textarea:focus,input:focus,select:focus{border-color:var(--accent2)}
   button{background:var(--field);border:1px solid var(--line);border-radius:8px;color:var(--fg);
     font:13px/1 inherit;padding:8px 13px;cursor:pointer;transition:.15s}
@@ -254,17 +255,24 @@
       <details class="box">
         <summary>角色锚定（可选）</summary>
         <div class="bd">
+          <label class="lb">接管范围</label>
+          <select id="aScope">
+            <option value="整套换人" selected>整套换人（身份 + 服装都换）</option>
+            <option value="只换头保原衣">只换头保原衣（服装跟原图）</option>
+            <option value="只换衣保原脸">只换衣保原脸（身份跟原图）</option>
+            <option value="">逐槽判断（不指定，交给模型）</option>
+          </select>
           <label class="lb">触发词</label>
-          <input type="text" id="aTrigger" placeholder="多个用逗号分开，可空">
+          <input type="text" id="aTrigger" placeholder="LoRA 触发词，多个用逗号分开，可空">
           <label class="lb">角色公共描述</label>
-          <input type="text" id="aChar" placeholder="例：银色长发、蓝眼、兽耳">
+          <textarea id="aChar" rows="2" placeholder="例：YASHU, fair skin, turquoise blue eyes, long pointed elf ears, long dark eyelashes, and lightly flushed cheeks."></textarea>
           <label class="lb">服装触发词</label>
           <input type="text" id="aOutTrig" placeholder="可空">
-          <label class="lb">默认服装</label>
-          <input type="text" id="aOutfit" placeholder="例：黑色蕾丝吊带裙">
+          <label class="lb">默认服装描述</label>
+          <textarea id="aOutfit" rows="2" placeholder="例：She is wearing a fitted glossy white knee-length dress with an asymmetric neckline, white low-heeled pumps."></textarea>
           <label class="lb">锚定目标位置</label>
           <input type="text" id="aPos" placeholder="多人时填观者左/中/右，单人可空">
-          <p class="hint">整块留空就不做替换，按原图如实还原。</p>
+          <p class="hint">整块留空就不做替换，按原图如实还原。“整套换人”会连发色瞳色、兽耳角翼尾一起换掉，服装按默认服装描述整段重写。</p>
         </div>
       </details>
 
@@ -1088,6 +1096,7 @@ async function run(){
     pure: state.pure,
     char_api: $('#charApi').checked,
     anchor: {
+      scope: $('#aScope').value,
       trigger: $('#aTrigger').value, character: $('#aChar').value,
       outfit_trigger: $('#aOutTrig').value, outfit: $('#aOutfit').value,
       position: $('#aPos').value,
@@ -1193,6 +1202,61 @@ function render(r, p){
     $('#promptDropWrap').innerHTML = '';
   }
 }
+/* ---------- 粘贴官方格式时，把锚定块提到表单，别当元数据整段喂进去 ---------- */
+const ANCHOR_FIELD = [
+  [/^【?\s*接管范围\s*】?\s*[:：]?\s*(.*)$/, 'scope'],
+  [/^【?\s*触发词\s*】?\s*[:：]\s*(.*)$/, 'trigger'],
+  [/^【?\s*(?:角色公共描述|角色描述)\s*】?\s*[:：]\s*(.*)$/, 'character'],
+  [/^【?\s*服装触发词\s*】?\s*[:：]\s*(.*)$/, 'outfit_trigger'],
+  [/^【?\s*(?:默认服装描述|默认服装)\s*】?\s*[:：]\s*(.*)$/, 'outfit'],
+  [/^【?\s*锚定目标位置\s*】?\s*[:：]\s*(.*)$/, 'position'],
+];
+function splitAnchorBlock(txt){
+  const keep = [], anchor = {};
+  let inBlock = false, hit = false;
+  for(const line of String(txt).split(/\r?\n/)){
+    const t = line.trim();
+    if(/^【?\s*目标角色.{0,10}锚定/.test(t)){ inBlock = true; continue; }
+    let used = false;
+    for(const [re, key] of ANCHOR_FIELD){
+      const m = t.match(re);
+      if(m){ anchor[key] = (m[1] || '').trim(); used = true; hit = true; break; }
+    }
+    if(used) continue;
+    if(inBlock && (/^【/.test(t) || !t)) inBlock = false;
+    keep.push(line);
+  }
+  return hit ? {anchor, rest: keep.join('\n').trim()} : null;
+}
+function applyAnchor(anchor){
+  const scopeRaw = String(anchor.scope || '').split(/[（(]/)[0].trim();
+  if(scopeRaw){
+    const opt = [...$('#aScope').options].find(o => o.value && scopeRaw.includes(o.value));
+    if(opt) $('#aScope').value = opt.value;
+  }
+  if(anchor.trigger) $('#aTrigger').value = anchor.trigger;
+  if(anchor.character) $('#aChar').value = anchor.character;
+  if(anchor.outfit_trigger) $('#aOutTrig').value = anchor.outfit_trigger;
+  if(anchor.outfit) $('#aOutfit').value = anchor.outfit;
+  if(anchor.position) $('#aPos').value = anchor.position;
+}
+const _metaEl = $('#meta'), _scopeEl = $('#aScope');
+if(_metaEl && _scopeEl) _metaEl.addEventListener('paste', e=>{
+  const txt = (e.clipboardData || window.clipboardData)?.getData('text') || '';
+  if(!/【\s*目标角色/.test(txt) && !/【\s*接管范围/.test(txt)) return;
+  const p = splitAnchorBlock(txt);
+  if(!p) return;
+  e.preventDefault();
+  const ta = e.target;
+  const s = ta.selectionStart ?? ta.value.length;
+  const en = ta.selectionEnd ?? s;
+  ta.value = ta.value.slice(0, s) + p.rest + ta.value.slice(en);
+  applyAnchor(p.anchor);
+  const d = $('#aScope').closest('details');
+  if(d) d.open = true;
+  toast('已识别角色锚定块，填到下面的表单了');
+});
+
 $('#copyPrompt').addEventListener('click', ()=>{
   const txt = $('#promptTxt').dataset.prompt || $('#promptTxt').textContent;
   if(!txt || txt.startsWith('（')){ toast('没有可复制的内容'); return; }
