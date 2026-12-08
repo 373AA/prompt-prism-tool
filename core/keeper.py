@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "output"
+OUT = ROOT / "output" / "images"
 
 _seen: dict[str, str] = {}
 
@@ -33,21 +33,19 @@ def _ext(raw: bytes) -> str:
 
 
 def save(raw: bytes, prefix: str = "") -> str:
-    """落盘并返回相对项目根的路径（如 output/2026-12-09/143022_pure.png）。失败返回空串。"""
+    """落盘并返回相对项目根的路径（如 output/images/143022_pure.png）。失败返回空串。"""
     if not raw:
         return ""
     try:
         h = hashlib.sha1(raw).hexdigest()
         if h in _seen and (ROOT / _seen[h]).is_file():
             return _seen[h]
-        now = time.localtime()
-        d = OUT / time.strftime("%Y-%m-%d", now)
-        d.mkdir(parents=True, exist_ok=True)
-        stem = time.strftime("%H%M%S", now) + (f"_{prefix}" if prefix else "")
+        OUT.mkdir(parents=True, exist_ok=True)
+        stem = time.strftime("%H%M%S", time.localtime()) + (f"_{prefix}" if prefix else "")
         ext = _ext(raw)
-        p, n = d / (stem + ext), 1
+        p, n = OUT / (stem + ext), 1
         while p.exists():
-            p = d / f"{stem}_{n}{ext}"
+            p = OUT / f"{stem}_{n}{ext}"
             n += 1
         p.write_bytes(raw)
         rel = p.relative_to(ROOT).as_posix()
@@ -58,8 +56,8 @@ def save(raw: bytes, prefix: str = "") -> str:
 
 
 def where() -> str:
-    """给界面显示用：今天的目录。"""
-    return str(OUT / time.strftime("%Y-%m-%d", time.localtime()))
+    """给界面显示用。"""
+    return str(OUT)
 
 
 def reveal() -> dict:
