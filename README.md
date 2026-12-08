@@ -351,6 +351,40 @@ prompt-prism-tool\
 
 命令行也行：`python updater.py check` / `python updater.py update [--force]`。
 
+### 什么时候要重下整包
+
+「立即更新」只换代码（`launcher.py`、`server.py`、`core\`、`web\`、`rules\` 这些）。`LuLu启动器.exe` 和 `_launcher\`（自带 Python 运行时、tkinter、onnxruntime）在跳过名单里，永远不会被更新换掉——这样更新不会把正在跑的运行时覆盖坏。代价是：要换 exe 或升级运行时，只能重新下 Release 包。
+
+好消息是**包里不含任何用户数据**，所以正经做法是「原地覆盖」，不是「新目录 + 搬数据」：
+
+- 包内剔除清单：`config.json`、`taggers.extra.txt`、`taggers\`、`models\`、`bin\`、`output\`、`logs\`、`runtime\`、`backup\`、`.buildenv\`、`dist\`、`build\`、`.git`
+- 也就是说解压覆盖只会动 `core\ web\ rules\ docs\ data\` 和根目录那几个 py / bat / md，加上 `LuLu启动器.exe` 与 `_launcher\`
+
+### 重下整包怎么不丢数据
+
+1. 先彻底退出：托盘退出启动器，任务管理器里确认没有 `LuLu启动器.exe` 和 `python.exe`。exe 和 `_launcher\*.pyd` 被占用时覆盖会失败，解压到一半中断最难收拾。
+2. 顺手把 `config.json` 复制一份到桌面（只有 1 KB，纯保险）。
+3. 新包解压到**旧目录的上一层**，得到 `prompt-prism-tool\`，让内容盖进旧目录。目录名改过的话（比如叫 `LuLu`），就进 `prompt-prism-tool\` 全选 → 复制 → 粘进旧目录 → 选「替换目标中的文件」。
+4. 核对 `config.json`、`taggers\`、`output\images\` 三样还在。
+5. 双击 `LuLu启动器.exe`，看端口、模型路径、key 是不是原样。
+
+数据到底存哪，重装时按这张表核对：
+
+| 位置 | 内容 | 丢了会怎样 |
+|---|---|---|
+| `config.json` | 端口、模型路径、key、反推设置 | 要重新配一遍，几分钟 |
+| `taggers\` | onnx 反推模型 + 标签表 csv | 要重下，几百 MB |
+| `models\` | gguf 大模型 | 要重下，几 GB 起 |
+| `bin\` | llama-server 运行时 | 向导能重下，1.4 GB |
+| `taggers.extra.txt` | 指向外部模型目录的本机路径 | 要重填路径 |
+| `output\images\` | 反推原图留档 | **不可再生，这个最要紧** |
+
+三个容易踩的坑：
+
+- **别「先删旧目录再解压」**。数据全在旧目录里，一删就没了。
+- **别让解压套娃成 `prompt-prism-tool\prompt-prism-tool\`**。套一层之后启动器在上一层找不到 `launcher.py`，会弹「找不到 launcher.py，整个文件夹一起拷」。
+- `git clone` 装的别用 zip 覆盖，会把工作区搞脏。直接 `git pull`，或者 `git fetch --all` 后 `git reset --hard origin/main`——`config.json`、`taggers\`、`output\` 都在 `.gitignore` 里，reset 不碰它们。
+
 ## 已知限制
 
 - 9B 会漏细节：同一张图两次跑，`blunt bangs`、`crossed legs` 时有时无；偶尔蹦出 `cozy atmosphere` 这种被规则禁止的抽象词
@@ -360,6 +394,7 @@ prompt-prism-tool\
 - 规则对「未成年/年龄不明」有硬约束，`heretic` 去审查微调版不一定守得住，出图前检查
 - `pixai-tagger-v0.9` 阈值只有 0.30，容易同时吐 `white_hair` / `grey_hair` / `blonde` 这种矛盾项。双模型 + 只喂共识能挡住大部分，剩下的靠 9B 复核
 - 反推只吃图 1，Mode 3 不做反推
+- 「立即更新」不换 `LuLu启动器.exe` 和 `_launcher\`，换 exe / 升级运行时得重下整包，按上面「重下整包怎么不丢数据」操作
 
 ## 更新记录
 
