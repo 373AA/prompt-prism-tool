@@ -26,6 +26,7 @@
   .dot.on{background:var(--accent)}
   .dot.warn{background:var(--warn)}
   main{display:grid;grid-template-columns:430px 1fr;gap:18px;margin-top:16px}
+  .tagpane{display:grid;grid-template-columns:430px 1fr;gap:18px;margin-top:16px}
   @media(max-width:980px){main{grid-template-columns:1fr}}
   section{min-width:0}
   label.lb{display:block;font-size:12px;color:var(--muted);margin:12px 0 6px}
@@ -163,6 +164,7 @@
     <div class="seg" id="segBackend">
       <button data-b="local" class="on">本地模型</button>
       <button data-b="api">API</button>
+      <button data-b="tag" title="不接任何大模型，只跑反推模型出标签">纯反推</button>
     </div>
 
     <div class="stat">
@@ -173,7 +175,7 @@
     </div>
   </header>
 
-  <main>
+  <main id="mainWrap">
     <!-- ============ 左：输入 ============ -->
     <section>
       <div class="seg" id="segMode" style="margin-bottom:10px">
@@ -338,6 +340,80 @@
       </div>
     </section>
   </main>
+
+  <!-- ============ 纯反推：只跑反推模型，不接大模型 ============ -->
+  <div class="tagpane" id="tagPane" hidden>
+    <section>
+      <div class="drop" id="pd" data-slot="pd">
+        <input type="file" accept="image/*" hidden>
+        <span class="ph">拖入图片 / 点击选择 / Ctrl+V 粘贴<br><small>只走反推模型，不接大模型</small></span>
+        <img hidden alt="">
+        <button class="clr" data-clr="pd">×</button>
+      </div>
+
+      <label class="lb">反推模型</label>
+      <div class="tgline">
+        <select id="pdSel"></select>
+        <input type="number" id="pdTh" min="0.05" max="0.95" step="0.05" value="0.35" title="general 阈值">
+      </div>
+      <div class="tgline" id="pdSel2Wrap" style="margin-top:6px" hidden>
+        <span class="tglb">第二个</span>
+        <select id="pdSel2"></select>
+        <input type="number" id="pdTh2" step="0.01" min="0" max="1" title="第二个模型的阈值">
+      </div>
+      <div class="seg sm" id="pdSeg">
+        <button data-pm="single">单模型</button>
+        <button data-pm="serial">双模型·串联</button>
+        <button data-pm="parallel">双模型·并发</button>
+      </div>
+      <div class="tgline" style="margin-top:7px">
+        <span class="tglb">角色阈值</span>
+        <input type="number" id="pdCharMin" min="0" max="1" step="0.05" value="0.5"
+               title="角色标签最高分低于这个值，就当反推模型没认出角色">
+        <span class="st2" id="pdCharHint" style="margin:0"></span>
+      </div>
+
+      <label class="chk" style="margin-top:8px"><input type="checkbox" id="pdCharApi" checked>
+        认不出角色时问豆包</label>
+      <div class="st2" id="pdCharApiInfo"></div>
+
+      <div class="row">
+        <button class="primary" id="pdRun" style="flex:1">出标签</button>
+      </div>
+      <div class="st2" id="pdInfo"></div>
+
+      <details class="box">
+        <summary>豆包识别设置</summary>
+        <div class="bd">
+          <p class="hint">凭证走环境变量 <code>ARK_API_KEY</code>，不写进配置文件。模型名可用
+            <code>ARK_MODEL</code> 覆盖，默认 doubao-seed-1-6-vision-250815。</p>
+          <div class="st2" id="pdArkInfo"></div>
+        </div>
+      </details>
+    </section>
+
+    <section>
+      <div class="empty" id="pdEmpty">左边放图，点「出标签」。<br>不接大模型，出的是 booru 标签串，直接能粘进 WebUI。</div>
+
+      <div id="pdResult" hidden>
+        <div class="card">
+          <div class="hd"><b>标签</b><span id="pdMeta"></span><span class="sp"></span>
+            <button id="pdCopy">复制</button></div>
+          <div style="padding:11px 12px">
+            <textarea id="pdOut" spellcheck="false" rows="6"
+              style="width:100%;background:transparent;border:0;color:var(--fg);font:inherit;resize:vertical;outline:none"></textarea>
+          </div>
+        </div>
+
+        <div class="card" id="pdCharCard" hidden>
+          <div class="hd"><b>角色</b><span id="pdCharSrc"></span></div>
+          <div style="padding:10px 12px 12px" id="pdCharBody"></div>
+        </div>
+
+        <div class="tagwrap" id="pdTags"></div>
+      </div>
+    </section>
+  </div>
 </div>
 <div class="toast" id="toast"></div>
 
@@ -345,7 +421,8 @@
 const $ = s => document.querySelector(s);
 const state = { mode:'mode2', target:'anima', backend:'local', images:[null,null],
                 job:null, timer:null, models:[], cfg:null,
-                tagger:null, metaFromTagger:false, taggerMode:'single', pure:false };
+                tagger:null, metaFromTagger:false, taggerMode:'single', pure:false,
+                tagView:false, pdImage:null, pdMode:'single', pdTagger:null, pdTags:[] };
 
 function toast(msg){
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
@@ -412,7 +489,9 @@ function bindSlot(i){
 document.addEventListener('paste', e=>{
   const items = [...(e.clipboardData?.items||[])];
   const f = items.find(x=>x.type.startsWith('image/'))?.getAsFile();
-  if(f) takeFiles(state.mode==='mode3' && state.images[0] && !state.images[1] ? 1 : 0, [f]);
+  if(!f) return;
+  if(state.tagView){ pdTake([f]); return; }
+  takeFiles(state.mode==='mode3' && state.images[0] && !state.images[1] ? 1 : 0, [f]);
 });
 
 /* ---------- 模式 ---------- */
@@ -448,6 +527,9 @@ function paintTaggers(list, cur, cur2, th2){
   if(!list || !list.length){
     sel.innerHTML = '<option value="">没找到反推模型</option>';
     sel2.innerHTML = '<option value="">没找到反推模型</option>';
+    $('#pdSel').innerHTML = '<option value="">没找到反推模型</option>';
+    $('#pdSel2').innerHTML = '<option value="">没找到反推模型</option>';
+    $('#pdRun').disabled = true;
     $('#btnTagger').disabled = true;
     $('#taggerInfo').textContent = '两个插件目录里没扫到 .onnx + .csv 配对的模型';
     return;
@@ -469,6 +551,10 @@ function paintTaggers(list, cur, cur2, th2){
 
   sel.innerHTML = tgOptions(list, mainId);
   sel2.innerHTML = tgOptions(list, secId);
+  // 纯反推页跟主界面用同一份扫描结果，省得自己再拉一遍
+  $('#pdSel').innerHTML = tgOptions(list, mainId);
+  $('#pdSel2').innerHTML = tgOptions(list, secId);
+  $('#pdTh').value = (list.find(m=>m.id===mainId)?.threshold ?? 0.35);
 
   // 第二个模型配自己的阈值框，没存过就用这个模型自带的默认值
   const m2 = list.find(m=>m.id===secId);
@@ -648,10 +734,141 @@ $('#btnTagger').addEventListener('click', doTagger);
 /* ---------- 后端 ---------- */
 $('#segBackend').addEventListener('click', async e=>{
   const b = e.target.closest('button'); if(!b) return;
-  state.backend = b.dataset.b;
+  const want = b.dataset.b;
   $('#segBackend').querySelectorAll('button').forEach(x=>x.classList.toggle('on', x===b));
+  // 「纯反推」只是换视图，不动后端通道，也不写配置
+  if(want === 'tag'){ showTagView(true); return; }
+  showTagView(false);
+  state.backend = want;
   try{ await api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({backend: state.backend})}); }catch(err){ toast('切换失败'); }
+});
+
+/* ---------- 纯反推（不接大模型） ---------- */
+function showTagView(on){
+  state.tagView = on;
+  $('#mainWrap').hidden = on;
+  $('#tagPane').hidden = !on;
+  if(on) pdInit();
+}
+
+async function pdInit(){
+  if($('#pdArkInfo').textContent) return;
+  try{
+    const s = await api('/api/charid/status');
+    $('#pdArkInfo').innerHTML = s.has_key
+      ? `已读到 <code>ARK_API_KEY</code> · 模型 <b>${esc(s.model)}</b><br>${esc(s.base)}`
+      : `没读到 <code>ARK_API_KEY</code>。角色那一步会跳过，其余标签照常出。`;
+    if(!s.has_key){
+      $('#pdCharApi').checked = false;
+      $('#pdCharApiInfo').textContent = '未配置凭证（设 ARK_API_KEY 后重启服务即可）';
+    }
+  }catch(e){ /* 服务没起来时静默 */ }
+}
+
+function pdPaint(){
+  const box = document.getElementById('pd');
+  const img = box.querySelector('img'), ph = box.querySelector('.ph');
+  if(state.pdImage){
+    img.src = state.pdImage; img.hidden = false; ph.hidden = true; box.classList.add('has');
+  }else{
+    img.hidden = true; img.removeAttribute('src'); ph.hidden = false; box.classList.remove('has');
+  }
+}
+async function pdTake(files){
+  const f = files && files[0];
+  if(!f || !f.type.startsWith('image/')) return;
+  try{ state.pdImage = await compress(f); pdPaint(); }
+  catch(e){ toast('这张图读不了'); }
+}
+(function bindPdSlot(){
+  const box = document.getElementById('pd');
+  const input = box.querySelector('input');
+  box.addEventListener('click', e=>{ if(e.target.classList.contains('clr')) return; input.click(); });
+  input.addEventListener('change', e=>{ pdTake(e.target.files); input.value=''; });
+  box.addEventListener('dragover', e=>{ e.preventDefault(); box.classList.add('over'); });
+  box.addEventListener('dragleave', ()=> box.classList.remove('over'));
+  box.addEventListener('drop', e=>{
+    e.preventDefault(); box.classList.remove('over'); pdTake(e.dataTransfer.files);
+  });
+  box.querySelector('.clr').addEventListener('click', e=>{
+    e.stopPropagation(); state.pdImage = null; pdPaint();
+    $('#pdResult').hidden = true; $('#pdEmpty').hidden = false;
+    $('#pdInfo').textContent = '';
+  });
+})();
+
+$('#pdSeg').addEventListener('click', e=>{
+  const b = e.target.closest('button'); if(!b) return;
+  state.pdMode = b.dataset.pm;
+  $('#pdSeg').querySelectorAll('button').forEach(x=>x.classList.toggle('on', x===b));
+  $('#pdSel2Wrap').hidden = state.pdMode === 'single';
+});
+
+function pdShow(r, wall){
+  const tags = r.tags || [];
+  $('#pdEmpty').hidden = true;
+  $('#pdResult').hidden = false;
+  $('#pdOut').value = r.text || '';
+  $('#pdMeta').textContent = ` · ${r.count} 个标签 · ${r.ms} ms`;
+  $('#pdTags').innerHTML = tags.map(t=>{
+    const cls = t.category===4 ? 'ch' : (t.hits>1 ? '' : 'one');
+    const tip = (t.src||[]).join(' + ') + ' · ' + t.score;
+    return `<span class="${cls}" title="${esc(tip)}">${esc(t.tag.replace(/_/g,' '))}</span>`;
+  }).join('');
+
+  const c = r.char || {}, card = $('#pdCharCard');
+  card.hidden = false;
+  if(c.from === 'doubao'){
+    $('#pdCharSrc').textContent = `豆包补的 · ${c.api_ms||0} ms`;
+    $('#pdCharBody').innerHTML =
+      `<b>${esc(c.tag)}</b>　<span class="st2">${esc(c.character||'')}`
+      + (c.work ? ` / ${esc(c.work)}` : '') + `　置信 ${c.confidence}</span>`;
+  }else if(c.from === 'local'){
+    $('#pdCharSrc').textContent = '反推模型给的';
+    $('#pdCharBody').innerHTML =
+      `<b>${esc(c.tag)}</b>　<span class="st2">最高分 ${c.confidence}`
+      + (c.candidates && c.candidates.length>1 ? `　候选：${esc(c.candidates.join(', '))}` : '')
+      + `</span>`;
+  }else{
+    $('#pdCharSrc').textContent = '没认出来';
+    $('#pdCharBody').innerHTML =
+      `<span class="st2">${esc(r.note || '反推模型没给角色标签')}</span>`;
+  }
+  $('#pdInfo').textContent =
+    `完成：${(r.models||[]).join(' + ')} · 本地推理 ${r.ms} ms / 总 ${wall} ms`;
+  toast(`出了 ${r.count} 个标签`);
+}
+
+async function pdRun(){
+  if(!state.pdImage){ toast('先放一张图'); return; }
+  const btn = $('#pdRun');
+  btn.disabled = true; btn.textContent = '跑…';
+  $('#pdInfo').textContent = '反推中…';
+  try{
+    const t0 = performance.now();
+    const r = await api('/api/pure/tag', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({
+        image: state.pdImage,
+        model: $('#pdSel').value,
+        model2: state.pdMode === 'single' ? '' : $('#pdSel2').value,
+        run_mode: state.pdMode,
+        threshold: $('#pdTh').value,
+        char_min: $('#pdCharMin').value,
+        char_api: $('#pdCharApi').checked,
+        limit: 80,
+      })});
+    pdShow(r, Math.round(performance.now() - t0));
+  }catch(e){
+    $('#pdInfo').textContent = '失败：' + e.message;
+    toast('反推失败');
+  }finally{ btn.disabled = false; btn.textContent = '出标签'; }
+}
+$('#pdRun').addEventListener('click', pdRun);
+$('#pdCopy').addEventListener('click', ()=>{
+  navigator.clipboard.writeText($('#pdOut').value)
+    .then(()=>toast('已复制')).catch(()=>toast('复制失败'));
 });
 
 /* ---------- 底模 ---------- */

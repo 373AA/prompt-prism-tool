@@ -14,7 +14,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from core import env, llm, models, prompt, tagger
+from core import charid, env, llm, models, prompt, tagger
 
 ROOT = Path(__file__).resolve().parent
 CONF_PATH = ROOT / "config.json"
@@ -449,6 +449,9 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/last":
             return self._json(LAST or {})
 
+        if path == "/api/charid/status":
+            return self._json(charid.status(load_conf()))
+
         if path == "/api/env":
             cfg = load_conf()
             return self._json(env.snapshot(cfg))
@@ -595,6 +598,90 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(r)
             except Exception as e:  # noqa: BLE001
                 return self._json({"ok": False, "error": f"{type(e).__name__}: {e}"}, 500)
+
+        if path == "/api/pure/tag":
+            body = self._body()
+            cfg = load_conf()
+            img = body.get("image") or ""
+            if not img:
+                return self._json({"ok": False, "error": "先放一张图"}, 400)
+            pool = tagger.scan()
+            if not pool:
+                return self._json({"ok": False, "error": "没找到反推模型"}, 400)
+
+            tconf = cfg.get("tagger") or {}
+            run_mode = (body.get("run_mode") or tconf.get("mode") or "single").lower()
+            if run_mode not in ("single", "serial", "parallel"):
+                run_mode = "single"
+            if run_mode in ("serial", "parallel"):
+                picks = taggers_for({"tagger": {
+                    **(tconf), "mode": run_mode,
+                    "model": body.get("model") or tconf.get("model") or "",
+                    "model2": body.get("model2") or tconf.get("model2") or ""}})
+            else:
+                want = body.get("model") or tconf.get("model")
+                picks = [next((m for m in pool if m["id"] == want), pool[0])]
+            if not picks:
+                return self._json({"ok": False, "error": "没选中可用的反推模型"}, 400)
+
+            def _f(v, d):
+                return float(v) if v not in (None, "") else d
+
+            th = _f(body.get("threshold"), _f(tconf.get("threshold"), 0.35))
+            cth = _f(body.get("char_threshold"), _f(tconf.get("char_threshold"), 0.85))
+            char_min = _f(body.get("char_min"), 0.5)      # 低于这个分就当没认出角色
+            use_api = body.get("char_api")
+            use_api = True if use_api is None else bool(use_api)
+            raw = data_url_bytes(img)
+            picks = [dict(p) for p in picks]
+            picks[0]["threshold"] = th
+            t0 = time.time()
+            try:
+                r = tagger.infer_multi(
+                    picks, raw, None, cth,
+                    int(body.get("limit") or tconf.get("limit") or 60),
+                    serial=(run_mode == "serial"),
+                    consensus_only=bool(body.get("consensus_only")))
+            except Exception as e:  # noqa: BLE001
+                return self._json({"ok": False, "error": f"{type(e).__name__}: {e}"}, 500)
+
+            tags = [dict(t) for t in r["tags"]]
+            # original / oc 这类不是角色名，是「这图没出自任何作品」的意思，算没认出
+            fake = {"original", "oc", "original_character", "artist_request"}
+            chars = [t for t in tags
+                     if t.get("category") == 4 and t["tag"].lower().replace(" ", "_") not in fake]
+            best = max((t["score"] for t in chars), default=0.0)
+            char = {"from": "local" if chars else "none",
+                    "tag": chars[0]["tag"] if chars else "",
+                    "confidence": best,
+                    "candidates": [t["tag"] for t in chars[:3]],
+                    "available": charid.conf(cfg)["enabled"]}
+            note = ""
+            if best < char_min and use_api:
+                g = charid.ask(raw, cfg)
+                if g.get("ok"):
+                    tags.insert(0, {"tag": g["tag"], "score": g.get("confidence", 0),
+                                    "category": 4, "src": ["Doubao"], "hits": 1,
+                                    "status": "doubao", "dropped": False})
+                    char.update({"from": "doubao", "tag": g["tag"],
+                                 "character": g.get("character"), "work": g.get("work"),
+                                 "confidence": g.get("confidence", 0),
+                                 "api_ms": g.get("ms")})
+                else:
+                    char["api_err"] = g.get("msg")
+                    note = g.get("msg") or ""
+            elif best < char_min:
+                note = ("反推模型没给出角色标签；"
+                        + ("没配 ARK_API_KEY，豆包那步跳过了" if not char["available"]
+                           else "豆包识别已关闭"))
+
+            text = ", ".join(t["tag"] for t in tags if not t.get("dropped"))
+            return self._json({
+                "ok": True, "text": text, "tags": tags, "count": len(tags),
+                "char": char, "note": note, "run_mode": run_mode,
+                "models": [p["name"] for p in picks],
+                "ms": int((time.time() - t0) * 1000),
+            })
 
         if path == "/api/scan":
             cfg = load_conf()

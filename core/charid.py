@@ -1,0 +1,169 @@
+# -*- coding: utf-8 -*-
+"""角色识别：反推模型认不出角色时，把图丢给豆包（火山方舟）视觉接口问一次。
+
+只干一件事——图进去，角色名出来。不参与提示词生成，也不碰其它链路。
+凭证走环境变量 ARK_API_KEY，配置文件里不留明文（想写也可以，env 优先）。
+"""
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+DEFAULT_BASE = "https://ark.cn-beijing.volces.com/api/v3"
+DEFAULT_MODEL = "doubao-seed-1-6-vision-250815"
+
+PROMPT = """你是动漫角色识别助手。看这张图，说出画面主体角色是谁。
+
+只输出一行 JSON，不要 markdown 代码块，不要解释：
+{"character":"角色英文名","tag":"danbooru 风格标签（全小写、空格换下划线）","work":"出自作品英文名","confidence":0.0}
+
+规则：
+- tag 必须是 danbooru / booru 站上能搜到的角色标签写法，比如 hatsune_miku、artoria_pendragon_(fate)
+- 认不出或图里没有明确角色（原创角色、风景、物品特写）时，character 和 tag 都给空字符串，confidence 给 0
+- 多人且都是知名角色时，只报画面占比最大的那个
+- confidence 用 0 到 1 的小数，0.8 以上表示很确定
+"""
+
+
+def conf(cfg: dict | None = None) -> dict:
+    """密钥 / 地址 / 模型名的取值顺序：环境变量 > config.json 的 charid 段 > 默认。"""
+    c = ((cfg or {}).get("charid") or {})
+    key = os.environ.get("ARK_API_KEY") or c.get("key") or ""
+    base = (os.environ.get("ARK_BASE_URL") or c.get("base_url") or DEFAULT_BASE).rstrip("/")
+    model = os.environ.get("ARK_MODEL") or c.get("model") or DEFAULT_MODEL
+    return {"key": key, "base": base, "model": model, "enabled": bool(key)}
+
+
+def _fallback_proxy() -> str | None:
+    try:
+        from core import env
+        return env.proxy(None) or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _data_url(image_bytes: bytes, max_side: int = 1024, quality: int = 88) -> str:
+    """压一下再发：原图动辄几 MB，缩到长边 1024 对认角色完全够用，还省 token。"""
+    try:
+        from PIL import Image
+        img = Image.open(io.BytesIO(image_bytes))
+        if img.mode not in ("RGB", "L"):
+            img = img.convert("RGB")
+        w, h = img.size
+        if max(w, h) > max_side:
+            k = max_side / max(w, h)
+            img = img.resize((max(1, int(w * k)), max(1, int(h * k))), Image.LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=quality)
+        raw, mime = buf.getvalue(), "image/jpeg"
+    except Exception:  # noqa: BLE001  Pillow 抽风就直接发原图
+        raw, mime = image_bytes, "image/png"
+    return f"data:{mime};base64," + base64.b64encode(raw).decode()
+
+
+def _parse(text: str) -> dict:
+    t = (text or "").strip()
+    t = re.sub(r"^```(?:json)?\s*|\s*```$", "", t, flags=re.S).strip()
+    m = re.search(r"\{.*\}", t, flags=re.S)
+    if m:
+        t = m.group(0)
+    try:
+        d = json.loads(t)
+    except Exception:  # noqa: BLE001
+        return {"character": "", "tag": "", "work": "", "confidence": 0.0, "raw": text}
+    tag = (d.get("tag") or "").strip().lower().replace(" ", "_")
+    if not tag:
+        ch = (d.get("character") or "").strip().lower().replace(" ", "_")
+        tag = re.sub(r"[^a-z0-9_()\-]", "", ch)
+    try:
+        cf = float(d.get("confidence") or 0)
+    except (TypeError, ValueError):
+        cf = 0.0
+    return {"character": (d.get("character") or "").strip(),
+            "tag": tag, "work": (d.get("work") or "").strip(),
+            "confidence": round(cf, 2), "raw": text}
+
+
+def ask(image_bytes: bytes, cfg: dict | None = None, timeout: int = 45) -> dict:
+    """返回 {ok, tag, character, work, confidence, model, ms, msg}。"""
+    c = conf(cfg)
+    if not c["enabled"]:
+        return {"ok": False, "reason": "no_key",
+                "msg": "没有 ARK_API_KEY，角色识别跳过（其它标签照常出）"}
+    body = {
+        "model": c["model"],
+        "messages": [{
+            "role": "user",
+            "content": [
+                {"type": "image_url", "image_url": {"url": _data_url(image_bytes)}},
+                {"type": "text", "text": PROMPT},
+            ],
+        }],
+        "temperature": 0.1,
+        "max_tokens": 200,
+    }
+    if "vision" in c["model"] or "seed" in c["model"]:
+        body["thinking"] = {"type": "disabled"}   # 认角色不需要深度思考，关掉快很多
+    req = urllib.request.Request(
+        c["base"] + "/chat/completions",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json",
+                 "Authorization": "Bearer " + c["key"],
+                 "User-Agent": "lulu-prism/1.0",
+                 "Accept": "application/json"},
+        method="POST")
+    t0 = time.time()
+    # 方舟是国内接口，默认直连——不能吃系统代理（实测走代理反而被断）。
+    # 直连不通再问一次 env 探测到的本地代理，应付必须走代理的网络。
+    def _op(proxy: str | None):
+        if proxy:
+            return urllib.request.build_opener(
+                urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+        return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    last = None
+    tries: list = [None]
+    fb = _fallback_proxy()
+    if fb:
+        tries.append(fb)
+    for proxy in tries:
+        try:
+            with _op(proxy).open(req, timeout=timeout) as r:
+                d = json.loads(r.read().decode())
+            break
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", "replace")[:300]
+            return {"ok": False, "reason": f"http_{e.code}",
+                    "msg": f"接口返回 {e.code}：{detail}", "model": c["model"]}
+        except Exception as e:  # noqa: BLE001
+            last = e
+            if not proxy:
+                continue
+            return {"ok": False, "reason": type(e).__name__,
+                    "msg": f"连不上：{e}", "model": c["model"]}
+    else:
+        return {"ok": False, "reason": type(last).__name__,
+                "msg": f"连不上：{last}", "model": c["model"]}
+    try:
+        txt = d["choices"][0]["message"]["content"]
+    except Exception:  # noqa: BLE001
+        return {"ok": False, "reason": "bad_reply", "msg": str(d)[:300], "model": c["model"]}
+    out = _parse(txt if isinstance(txt, str) else str(txt))
+    out.update({"ok": bool(out["tag"]), "model": c["model"],
+                "ms": int((time.time() - t0) * 1000)})
+    if not out["tag"]:
+        out.setdefault("msg", "豆包也没认出角色")
+    return out
+
+
+def status(cfg: dict | None = None) -> dict:
+    c = conf(cfg)
+    return {"enabled": c["enabled"], "model": c["model"], "base": c["base"],
+            "has_key": bool(c["key"])}
