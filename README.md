@@ -1,0 +1,255 @@
+# LuLu 棱镜工作台
+
+把一张（或一对）参考图，按 **lulu-prompt-prism** 那套规则反推成目标底模能吃的英文正向提示词。三个模式、四个底模，本地模型和云端 API 随便切。
+
+![界面](docs/ui.png)
+
+> 模型和 llama-server 不进仓库（几个 GB），照下面的[下载清单](#下载清单)自己拿，都是公开来源。规则库在 `rules/lulu-prompt-prism/`。
+
+```
+参考图 ─┬─ 标签反推（可选，前置）─┬─ 四轮视觉复核 ─┬─ 1-7 段中文事实清单
+        │                          │                └─ 第 8 段英文提示词（一键复制）
+        └─ 原始提示词 / 上一轮英文（可选）
+```
+
+## 准备环境
+
+```
+git clone https://github.com/373AA/prompt-prism-tool.git
+cd prompt-prism-tool
+```
+
+**Python 3.10 或更新**，然后装四个依赖：
+
+```
+pip install -r requirements.txt
+```
+
+只有 `onnxruntime` `numpy` `pillow` `requests`，没有 torch，装起来很快。
+
+### 下载清单
+
+下面每一项都是公开来源，点进去自己下。**模型本体不随仓库分发**，一是体积，二是各家许可证不一样。
+
+| 用途 | 下什么 | 在哪 | 注意事项 |
+|---|---|---|---|
+| 出提示词 · 必需 | `QwenPaw-Flash-9B-heretic-MTP` 的 `Q6_K` + 同仓库的 `mmproj-*.gguf` | [daydreamwarrior/QwenPaw-Flash-9B-heretic-MTP-GGUF](https://huggingface.co/daydreamwarrior/QwenPaw-Flash-9B-heretic-MTP-GGUF) | **mmproj 必须一起下**，少了读不了图，只会在报错里提一句 `image input is not supported`。16G 显存实测占 11.75 GB |
+| 推理后端 · 必需 | `llama-server.exe` + 同包 dll | [llama.cpp releases](https://github.com/ggml-org/llama.cpp/releases) | N 卡挑 `win-cuda-x64-*` 那个 zip，解压即用，不用自己编译。CUDA 运行库在包里，不用另装 |
+| 反推模型 · A | `model.onnx` + `selected_tags.csv` | [SmilingWolf/wd-eva02-large-tagger-v3](https://huggingface.co/SmilingWolf/wd-eva02-large-tagger-v3) | 1.26 GB + 308 kB。两个文件都改成 `wd-eva02-large-tagger-v3.onnx` / `.csv`，放在同一目录 |
+| 反推模型 · B | `model.onnx` + 配套的 tags csv | [deepghs/pixai-tagger-v0.9-onnx](https://huggingface.co/deepghs/pixai-tagger-v0.9-onnx) | 1.2 GB。同样改名成 `pixai-tagger-v0.9.onnx` / `.csv` |
+
+HuggingFace 直连慢的话，域名换成 `hf-mirror.com` 一般能跑满带宽；ModelScope（魔搭）上这两个 tagger 也有同名镜像。
+
+反推模型那两个是**可选**的——不放也能用，只是少一层「先把图翻成 booru 标签」的前置召回。上面第 1、2 项是跑通的最小集合。
+
+放好之后：
+
+- `.gguf` 和 `mmproj` 丢进 `model_roots` 指的目录，面板点「重扫」就能看到
+- `.onnx` + 同名 `.csv` 丢进 `taggers\`，或者改 `core/tagger.py` 顶部的 `DEFAULT_SOURCES` 指到你已有的目录
+
+## 启动
+
+双击 `启动.bat`，或：
+
+```
+python server.py --port 8792 --no-browser
+```
+
+浏览器打开 <http://127.0.0.1:8792>。
+
+## 标签反推（前置环节）
+
+**没有原始提示词/元数据时，先用判别式 tagger 出一版标准 booru 标签，再交给大模型。** 这一步不依赖 ComfyUI，直接 `onnxruntime` 调权重，两三秒出结果。
+
+UI 上在原词框上方是一整块：模型下拉、阈值、反推按钮，加三个互斥的跑法按钮（单模型 / 双模型·串联 / 双模型·并发），再下面是「原词留空时自动反推」和「只喂共识」两个开关。勾着自动的那条，直接点「开始反推」也会先跑一遍 tagger，不用手动点。
+
+- 反推结果**会填进原词框但标成候选标签**，链路里以「判别式模型给出的候选 booru 标签，只当召回参考」的身份出现，明确要求逐条回图找证据、错的删、重复合并、`blurry`/`lowres`/`cover image` 一律不采纳。所以不会被当成真原词照抄。
+- 填进去后你可以手动删改，改完再跑——这就是「先反推给人看，再交给 9B」的半自动用法。
+
+现成模型（直接扫两个插件目录，`.onnx` + 同名 `.csv` 配对即认）：
+
+| 模型 | 来源 | 预处理 | 默认阈值 | 实测（CPU，448×448） |
+|---|---|---|---|---|
+| `wd-eva02-large-tagger-v3` | WD14-Tagger | NHWC、RGB→BGR、白底、**不除 255** | gen 0.35 / char 0.85 | 2.9 s / 46 标签 |
+| `pixai-tagger-v0.9` | Booru-Tagger | NCHW、灰底 128、`/255` + `(x-0.5)/0.5`、取第 3 个输出 | gen 0.30 / char 0.85 | 3.1 s / 53 标签 |
+
+代码里也留了 `camie`（ImageNet 归一化、取第 2 个输出）和 `cl-tagger v1/v2`（SigLIP2 直缩 384）的分支，把对应权重和 metadata 放进这两个 `models\` 目录就会自动出现在下拉里。
+
+> 用 CPU 跑是故意的：那 1.2 GB 模型搁显卡上要占 1.5 GB，跟 9B 的 11.75 GB 抢 16G 显存容易顶掉。CPU 两三秒，换来整条链路不会 OOM。
+
+### 三种跑法：单模型 / 双模型串联 / 双模型并发
+
+反推模型下拉框下面有三个按钮，互斥切换，配置存 `tagger.mode`：
+
+| 跑法 | 行为 | 适用 |
+|---|---|---|
+| `single` | 只跑第一个下拉里选的那一个 | 追速度，或只信任某一个模型 |
+| `serial` | 先跑第一个，再跑第二个，**模型常驻内存**，第二次起不用重载 | **默认推荐**，热跑 2.0 s，比并发还快 |
+| `parallel` | 两个同时跑 | 只在第一次冷启动时和串联差不多，热跑反而慢 0.35 s |
+
+第一个下拉在跑法下面再加一行「第二个」，只有双模型时才出现，样式和第一个一致，列出「模型名 · 体积」，系别信息在 option 的 title 里。**两个下拉任何时候都能改**——双模型只是多跑一个，不是把第一个锁死。选它的时候会写进 `tagger.model2`。几种边界都兜住了：
+
+- 第二模型没选 → 自动挑一个跟主模型不同的
+- 选成和主模型同一个 → 自动换另一个，不会重复跑两遍
+- 选的权重文件已经被删了 → 同样自动兜底
+- 手动换主模型、正好撞上第二模型 → 第二模型自动挪开
+
+**两个模型各有各的阈值框。** 第一行是主模型的（`tagger.threshold`），第二个下拉右边那个是第二模型的（`tagger.threshold2`），默认填该模型自己的出厂阈值——`wd-eva02` 0.35、`pixai` 0.30——换模型时阈值框会跟着换成新模型的默认值。这样 WD14 可以继续 0.35 吃满召回，PixAI 单独拧到 0.55 只留硬证据，互不干扰。
+
+实测（同一张图，WD14 固定 0.35，只动 PixAI 的阈值）：
+
+| PixAI 阈值 | PixAI 标签 | 合并总数 | 共识 | 丢弃 |
+|---|---|---|---|---|
+| 0.30 | 53 | 57 | 42 | 15 |
+| 0.35 | 48 | 52 | 42 | 10 |
+| 0.55 | 34 | 49 | **31** | 18 |
+
+阈值放到 0.55 后共识从 42 掉到 31，说明被砍掉的多是两家不一致的低分项——想收紧就调这里，比事后手工删标签省事。
+
+三种跑法共用同一份 session 缓存（`_session()` 按权重路径缓存，不分线程桶），所以来回切换不用重新加载 1.2 GB 权重。
+
+实测（同一张图，阈值 0.35）：
+
+| 跑法 | 标签数 | 共识 | 冷启动 | 热跑 |
+|---|---|---|---|---|
+| 单模型 | 46 | — | 2.25 s | 1.0 s |
+| **双模型串联** | **52** | **42** | **3.99 s** | **2.02 s** |
+| 双模型并发 | 52 | 42 | 6.4 s | 2.37 s |
+
+> 反直觉但有数据：CPU 上串联比并发快。两个 1.2 GB 模型并行会互抢内存带宽，1.0 + 1.2 s 的串行反而只需 2.0 s，并行的墙钟却要 2.37 s。**默认就用串联。**
+
+### 只喂共识
+
+勾上「只喂共识」，多模型结果里只有**两个模型都认**的那批进提示词，单模型才认的长尾不喂，但仍然会**完整返回**：
+
+- 绿色胶囊 = 进了提示词的那批
+- 灰色划线胶囊 = 被丢弃的那批（0.35 / 0.30 时 15 条，0.35 / 0.35 时 10 条），鼠标悬停能看是哪个模型认的、分数多少
+- 丢掉的那批**不白丢**：胶囊区标题右边有「复制」，点一下把标签按 `a, b, c` 拼成一行进剪贴板，想挑回来再粘回原词框就行；走自动反推（不手动点「反推」）时，右侧提示词卡底部也会自己长出一块「本次丢弃 N 条」，同样带复制按钮，不用回头去左边找
+- 原词框里只有共识块，不会把不要的塞给 9B
+
+提示词也跟着换了一套措辞：告诉模型这些是双模型共识、置信较高但仍要回图确认归属，并补一句「单模型才认出的长尾已被剔除，若图上看到清单外的明显细节，直接按图像补写，不要因为清单里没有就不写」——防止它被剪短的清单带偏，把该有的细节也一起省了。
+
+实测（串联 + 只喂共识，0.35 / 0.35）：反推 2.0 s 出 52 条、进 42 条、丢 10 条；全链路 Mode 2 共 **23.0 s**，比全喂的 31.5 s 快 8.5 s，八段齐全，第 8 段自己补了 `A-line skirt`、`bed edge` 这种清单里没有的细节。
+
+同一份明细也走接口：`POST /api/run` 跑完，`GET /api/last` 的 `result.tagger.dropped_tags` 是字符串数组（原始下划线形式，如 `["window_shadow","hand_between_legs",...]`），`result.tagger.dropped` 是条数。脚本里想拿这 10 条做别的处理，直接读这个字段，不用去刮界面。
+
+## 三个模式
+
+| 模式 | 输入 | 用途 |
+|---|---|---|
+| **Mode 2 纯图** | 一张原图 | 从零反推。最常用 |
+| **Mode 1 带原词** | 一张原图 + 原始提示词或生成元数据 | 跨模转换。能吃 WebUI/Forge 的 PNG Info、Civitai 的 Prompt 块、ComfyUI JSON、NovelAI 元数据，自动剥掉质量词、Steps、LoRA 哈希 |
+| **Mode 3 Diff** | 图 1 原图 + 图 2 成品 + 上一轮完整英文 | 图出来差口气时局部改词，只动该动的槽位 |
+
+## 四个底模
+
+顶部点一下就换，切换只影响 system 里加载哪份规范，不用重启：
+
+- **Anima** — Gelbooru/Danbooru 标签流，单人顺序、多人逐人绑定
+- **IllustriousXL** — Danbooru 标签流，带 `category=0` 原词直出与三阶查表降级
+- **Krea2** — 连贯英文段落，不是标签
+- **Moss** — 与 Krea2 共用同一套叙述规范
+
+## 两条通道
+
+**本地模型**（默认）
+
+自动扫描 `model_roots` 下的所有 gguf，并给每个模型配对同族的 `mmproj` 视觉投影文件。点「开始反推」才起 llama-server，跑完自动卸载，不占显存。勾「跑完不卸载」可以连跑多张。
+
+实测（RTX 5080 16G，同一张单人图，Mode 2）：
+
+| 模型 | 量化 | 显存 | 单次耗时 |
+|---|---|---|---|
+| QwenPaw-Flash-9B-heretic-MTP | Q6_K + mmproj | 11.75 GB | 19.6 s |
+| Qwen3.8-27B | IQ3_S + mmproj | 15.3 GB | 26.8 s |
+
+**API**
+
+任意 OpenAI 兼容接口都行：官方、DeepSeek、通义、豆包、各种中转站。填三项：`base_url`、`key`、模型名。支持 `data:image/...` 视觉输入，点「试连」会发一条最小请求验证通不通。
+
+> 这台机器直连 `api.openai.com` 会超时，用中转站或国内服务商的兼容端点更省事。
+
+## 配置
+
+首次启动会在根目录生成 `config.json`（已在 `.gitignore` 里，不会提交）。几个常用项：
+
+```jsonc
+{
+  "skill_dir": "./rules/lulu-prompt-prism",                 // 规则目录，留空则用包内默认
+  "llama_exe": "C:\\llama.cpp\\llama-server.exe",
+  "model_roots": ["C:\\models\\gguf"],                      // 可多个
+  "local": { "port": 8091, "ctx": 32768, "ngl": 99, "flash_attn": "on" },
+  "api":   { "base_url": "", "key": "", "model": "" },
+  "target": "anima",
+  "max_tokens": 4000,
+  "chat_template_kwargs": { "enable_thinking": false },
+  "tagger": {                      // 前置反推
+    "model": "",                   // 第一个模型
+    "model2": "",                  // 第二个模型，留空自动挑一个不同的
+    "threshold": 0.35,             // general 阈值（双模型时统一生效）
+    "char_threshold": 0.85,        // character 阈值
+    "limit": 60,                   // 最多吐多少个
+    "auto": true,                  // 原词留空时自动先跑
+    "mode": "serial",              // single | serial | parallel
+    "consensus_only": false        // true = 只把双模型共识喂进链路
+  }
+}
+```
+
+`enable_thinking` 必须留 false。Qwen3 系列开思考会把复核卡写完就停，八段根本出不来——这个坑踩过一次。
+
+## 实测记录
+
+同一个 9B，同一张图：
+
+- Mode 2 / Anima：19.6 s，第 8 段 24 个标签，质量词、权重、否定词都没混进来
+- Mode 1 / Anima：28.0 s，元数据里的 `worst quality`、`Steps: 28`、`Lora hashes` 全部剥干净
+- Mode 1 / IllustriousXL：30.4 s，七段中文齐全，标签走 IL 语法
+- Mode 3 / Krea2：21.8 s，输出是一段连贯英文叙述，不是标签流
+- **Mode 2 + 前置反推（WD14，全自动）：39.4 s**，其中反推 2.9 s、起模型 9.9 s、生成 26 s；第 8 段 38 个标签，把 tagger 给的 `stuffed_rabbit`（右下角灰兔玩偶）保留了下来，`cover_image` 这类误报被剔掉
+- **Mode 2 + 双模型并发反推：31.5 s**，反推 2.2 s 出 52 个标签（42 个共识），第 8 段 26 个标签，`blurry`、`cover_image`、`grey_hair`、`blonde_hair` 全部没混进来
+- **Mode 2 + 串联 + 只喂共识：23.0 s**，反推 2.0 s（52 出 / 42 进 / 10 丢），标签少导致上下文短、生成快，比全喂省 8.5 s；第 8 段自己补了 `A-line skirt`、`bed edge` 这类清单外的细节
+
+反推这一环确实把长尾补上了：同一个 9B 纯靠看图时，`stuffed_rabbit` 时有时无；喂了 tagger 的召回列表后基本稳定出现。代价是上下文变长（多 46 个标签）、输出变长，单次从 19.6 s 涨到 39.4 s。
+
+## 目录
+
+```
+prompt-prism-tool\
+├── server.py          HTTP 服务 + 任务队列 + 三条链路
+├── core\
+│   ├── llm.py         llama-server 起停 + OpenAI 兼容流式客户端
+│   ├── models.py      扫描 gguf 并配对 mmproj
+│   ├── tagger.py      WD14 / Booru 反推（onnxruntime，脱离 ComfyUI）
+│   └── prompt.py      按底模拼 system、按模式拼 user、拆输出
+├── web\index.html     单页面板（无构建步骤）
+├── rules\
+│   └── lulu-prompt-prism\   规则库：SKILL.md、references、dist、data
+├── docs\              界面截图
+├── requirements.txt
+├── 启动.bat
+└── config.json        首次启动生成，本地路径，不提交
+```
+
+## HTTP 接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/state` | 模型列表、反推模型列表、当前选择、通道状态 |
+| POST | `/api/config` | 保存底模 / 模型 / API / 规则目录 / 反推模型 |
+| POST | `/api/tagger` | `{image, model, run_mode, consensus_only, threshold}` → 标签串 + 带来源/分数的标签数组 + `dropped` |
+| POST | `/api/run` | `{mode, target, backend, images[], meta, meta_source, prev_en, anchor}` |
+| GET | `/api/progress?id=` | 进度 + 流式增量 + 结果 |
+| GET | `/api/last` | 上次结果 |
+| POST | `/api/model` | `{action:"start"\|"stop"}` |
+| POST | `/api/api/test` | 试连 API |
+
+## 已知限制
+
+- 9B 会漏细节：同一张图两次跑，`blunt bangs`、`crossed legs` 时有时无；偶尔蹦出 `cozy atmosphere` 这种被规则禁止的抽象词。
+- 27B 看得更准，但 `-c 32768` 会直接 OOM，必须压到 8192~12288，且 `-fa` 要写成 `-fa on`。
+- 没配 mmproj 的纯文本模型能选，但读不了图，只会瞎编，别选。
+- 多人图、复杂遮挡的属性归属仍是短板，交付前自己过一眼第 5 段。
+- 这套规则对"未成年/年龄不明"有硬约束，`heretic` 去审查微调版不一定守得住，出图前检查。
+- `pixai-tagger-v0.9` 阈值只有 0.30，容易同时吐出 `white_hair` / `grey_hair` / `blonde` 这种互相矛盾的项。双模型 + 只喂共识能挡住大部分（矛盾项通常落不到两个模型共识里），剩下的靠 9B 复核，别直接拿去出图。
+- 反推只吃图 1。Mode 3 不做反推。

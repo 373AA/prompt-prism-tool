@@ -1,0 +1,388 @@
+# -*- coding: utf-8 -*-
+"""脱离 ComfyUI，直接调 WD14 / Booru-Tagger 的 onnx 反推模型。
+
+预处理按各插件源码复刻：
+  wd    : NHWC、RGB→BGR、白底、不归一化
+  pixai : NCHW、RGB、灰底(128)、/255 + (x-0.5)/0.5、取第 3 个输出
+  camie : NCHW、RGB、米色底、ImageNet 归一化、取第 2 个输出再 sigmoid
+"""
+from __future__ import annotations
+
+import csv
+import io
+import time
+from pathlib import Path
+
+import numpy as np
+
+try:
+    import onnxruntime as ort
+except ImportError:  # pragma: no cover
+    ort = None
+
+from PIL import Image
+
+_ROOT = Path(__file__).resolve().parent.parent
+
+# 包内 taggers\ 优先，这样分发包自带权重也能被扫到；
+# 下面两条是本机 ComfyUI 插件目录，换机器不存在时会被 scan() 直接跳过。
+DEFAULT_SOURCES = [
+    {"id": "wd14", "name": "内置权重", "dir": str(_ROOT / "taggers"), "by_kind": True},
+    {"id": "wd14", "name": "WD14-Tagger",
+     "dir": r"D:\Base版\ComfyUI-aki-v2\ComfyUI\custom_nodes\ComfyUI-WD14-Tagger\models"},
+    {"id": "booru", "name": "Booru-Tagger",
+     "dir": r"D:\Base版\ComfyUI-aki-v2\ComfyUI\custom_nodes\ComfyUI-Booru-Tagger\models"},
+]
+
+# 包内目录是混装的，按模型类型还原 id 前缀，好跟已有配置对上
+KIND_PREFIX = {"pixai": "booru", "camie": "booru", "cl1": "booru", "cl2": "booru"}
+
+# 各模型的推荐阈值（取自两个插件的 models.json / 默认值）
+PRESET = {
+    "pixai-tagger-v0.9": (0.30, 0.85),
+    "camie-tagger-v2": (0.492, 0.492),
+    "cl-tagger-v1": (0.55, 0.60),
+    "cl-tagger-v2": (0.55, 0.55),
+}
+DEFAULT_TH = (0.35, 0.85)
+
+_SESSIONS: dict[str, object] = {}
+_TAGS: dict[str, list[dict]] = {}
+
+
+def kind_of(name: str) -> str:
+    n = name.lower()
+    if n.startswith("pixai"):
+        return "pixai"
+    if n.startswith("camie"):
+        return "camie"
+    if n.startswith("cl-tagger-v2"):
+        return "cl2"
+    if n.startswith("cl-tagger-v1"):
+        return "cl1"
+    return "wd"
+
+
+def preset_of(name: str) -> tuple[float, float]:
+    for k, v in PRESET.items():
+        if name.lower().startswith(k):
+            return v
+    return DEFAULT_TH
+
+
+def scan(sources: list[dict] | None = None) -> list[dict]:
+    """每个源只扫一层，避免子目录里的同一份模型被列两遍。"""
+    out: list[dict] = []
+    seen: set[str] = set()
+    for src in (sources or DEFAULT_SOURCES):
+        d = Path(src.get("dir", ""))
+        if not d.is_dir():
+            continue
+        for onnx in sorted(d.glob("*.onnx")):
+            name = onnx.stem
+            csv_path = d / f"{name}.csv"
+            if not csv_path.exists():
+                continue
+            key = f"{name}|{onnx.stat().st_size}"
+            if key in seen:
+                continue
+            seen.add(key)
+            th, cth = preset_of(name)
+            kind = kind_of(name)
+            prefix = KIND_PREFIX.get(kind, src["id"]) if src.get("by_kind") else src["id"]
+            out.append({
+                "id": f"{prefix}::{name}",
+                "name": name,
+                "source": src["name"],
+                "source_id": prefix,
+                "onnx": str(onnx),
+                "csv": str(csv_path),
+                "kind": kind,
+                "size_mb": round(onnx.stat().st_size / 2**20),
+                "threshold": th,
+                "char_threshold": cth,
+            })
+    out.sort(key=lambda x: (x["kind"] != "wd", -x["size_mb"]))
+    return out
+
+
+def _load_tags(csv_path: str) -> list[dict]:
+    if csv_path in _TAGS:
+        return _TAGS[csv_path]
+    rows: list[dict] = []
+    with open(csv_path, "r", encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f)
+        fields = [x.strip() for x in (reader.fieldnames or [])]
+        if "name" not in fields:
+            reader = csv.reader(open(csv_path, "r", encoding="utf-8", newline=""))
+            next(reader, None)
+            for r in reader:
+                if len(r) >= 3:
+                    rows.append({"name": r[1], "category": int(float(r[2] or 0))})
+        else:
+            for r in reader:
+                try:
+                    cat = int(float(r.get("category") or 0))
+                except ValueError:
+                    cat = 0
+                rows.append({"name": (r.get("name") or "").strip(), "category": cat})
+    _TAGS[csv_path] = rows
+    return rows
+
+
+def _session(path: str):
+    """一个模型只缓存一份，串联/并发/单跑都复用，切换模式不用重载。"""
+    if path in _SESSIONS:
+        return _SESSIONS[path]
+    if ort is None:
+        raise RuntimeError("没装 onnxruntime，跑不了反推模型")
+    so = ort.SessionOptions()
+    so.log_severity_level = 3
+    sess = ort.InferenceSession(path, sess_options=so,
+                                providers=["CPUExecutionProvider"])
+    _SESSIONS[path] = sess
+    return sess
+
+
+def _to_image(data: bytes) -> Image.Image:
+    return Image.open(io.BytesIO(data)).convert("RGB")
+
+
+def _prep_wd(img: Image.Image, h: int):
+    ratio = h / max(img.size)
+    nw = max(1, int(img.size[0] * ratio))
+    nh = max(1, int(img.size[1] * ratio))
+    img = img.resize((nw, nh), Image.LANCZOS)
+    sq = Image.new("RGB", (h, h), (255, 255, 255))
+    sq.paste(img, ((h - nw) // 2, (h - nh) // 2))
+    a = np.array(sq, dtype=np.float32)[:, :, ::-1]
+    return np.expand_dims(a, 0)
+
+
+def _prep_pad_norm(img: Image.Image, height: int, width: int,
+                   pad=(128, 128, 128), mean=(0.5, 0.5, 0.5), std=(0.5, 0.5, 0.5)):
+    ratio = height / max(img.size)
+    nw = max(1, int(img.size[0] * ratio))
+    nh = max(1, int(img.size[1] * ratio))
+    img = img.resize((nw, nh), Image.LANCZOS)
+    sq = Image.new("RGB", (height, height), pad)
+    sq.paste(img, ((height - nw) // 2, (height - nh) // 2))
+    a = np.asarray(sq, dtype=np.float32) / 255.0
+    a = (a - np.array(mean, dtype=np.float32)) / np.array(std, dtype=np.float32)
+    return a.transpose(2, 0, 1)[None]
+
+
+def infer(model: dict, image_bytes: bytes, threshold: float | None = None,
+          char_threshold: float | None = None, limit: int = 80) -> dict:
+    t0 = time.time()
+    sess = _session(model["onnx"])
+    img = _to_image(image_bytes)
+    kind = model["kind"]
+    inp = sess.get_inputs()[0]
+    shape = inp.shape
+
+    if kind == "wd":
+        h = int(shape[1]) if isinstance(shape[1], int) else 448
+        feed = {inp.name: _prep_wd(img, h)}
+        outs = [sess.get_outputs()[0].name]
+    elif kind == "pixai":
+        _, c, hh, ww = shape
+        h = int(hh) if isinstance(hh, int) else 448
+        feed = {inp.name: _prep_pad_norm(img, h, h)}
+        outs = [sess.get_outputs()[2].name]
+    elif kind == "camie":
+        _, c, hh, ww = shape
+        h = int(hh) if isinstance(hh, int) else 512
+        feed = {inp.name: _prep_pad_norm(img, h, h, pad=(124, 116, 104),
+                                         mean=(0.485, 0.456, 0.406),
+                                         std=(0.229, 0.224, 0.225))}
+        outs = [o.name for o in sess.get_outputs()[:2]]
+    else:  # cl-tagger 系：直接 resize 到方形做归一化
+        _, c, hh, ww = shape
+        h = int(hh) if isinstance(hh, int) else 384
+        a = np.asarray(img.resize((h, h), Image.BICUBIC), dtype=np.float32) / 255.0
+        feed = {inp.name: ((a - 0.5) / 0.5).transpose(2, 0, 1)[None]}
+        outs = [sess.get_outputs()[0].name]
+
+    res = sess.run(outs, feed)
+    if kind == "camie":
+        logits = res[1]
+        probs = 1.0 / (1.0 + np.exp(-logits))
+    elif kind in ("cl1", "cl2"):
+        probs = 1.0 / (1.0 + np.exp(-res[0]))
+    else:
+        probs = res[0]
+    probs = np.asarray(probs).reshape(-1)
+
+    tags = _load_tags(model["csv"])
+    n = min(len(tags), probs.shape[0])
+    th = float(threshold if threshold is not None else model["threshold"])
+    cth = float(char_threshold if char_threshold is not None else model["char_threshold"])
+
+    hits: list[dict] = []
+    for i in range(n):
+        p = float(probs[i])
+        cat = tags[i]["category"]
+        if cat == 0 and p > th:
+            hits.append({"tag": tags[i]["name"], "score": round(p, 3), "category": 0})
+        elif cat == 4 and p > cth:
+            hits.append({"tag": tags[i]["name"], "score": round(p, 3), "category": 4})
+
+    chars = [h for h in hits if h["category"] == 4]
+    gens = [h for h in hits if h["category"] == 0]
+    gens.sort(key=lambda x: -x["score"])
+    out_tags = (chars + gens)[:limit]
+
+    return {
+        "ok": True,
+        "text": ", ".join(t["tag"] for t in out_tags),
+        "tags": out_tags,
+        "count": len(out_tags),
+        "model": model["name"],
+        "kind": kind,
+        "threshold": th,
+        "ms": int((time.time() - t0) * 1000),
+    }
+
+
+def _norm(tag: str) -> str:
+    return tag.replace(" ", "_").strip().lower()
+
+
+def _short(name: str) -> str:
+    """wd-eva02-large-tagger-v3 -> WD14；pixai-tagger-v0.9 -> PixAI"""
+    n = name.lower()
+    if n.startswith("pixai"):
+        return "PixAI"
+    if n.startswith("camie"):
+        return "Camie"
+    if n.startswith("cl-tagger-v2"):
+        return "CLv2"
+    if n.startswith("cl-tagger-v1"):
+        return "CLv1"
+    return "WD14"
+
+
+def _th_of(m: dict, key: str, glob: float | None):
+    """每个模型可以带自己的阈值（双模型时两者分开调）；没带才退回全局值。"""
+    v = m.get(key)
+    if v not in (None, ""):
+        return float(v)
+    return glob
+
+
+def infer_multi(models: list[dict], image_bytes: bytes,
+                threshold: float | None = None, char_threshold: float | None = None,
+                limit: int = 90, serial: bool = False,
+                consensus_only: bool = False) -> dict:
+    """跑多个反推模型，按并集合并并标记来源。
+
+    serial   : True 一个跑完再跑下一个（session 常驻内存，第二次起只花推理时间）
+               False 线程池并发
+    consensus_only : 只把「多模型都认」的喂进链路，单模型标签记为 dropped 返回，
+                     不参与提示词，但在 UI 上照样能看到被丢了哪些。
+
+    同一个标签（下划线/空格归一后同名）被几个模型命中，就记几个来源：
+      both / WD14 / PixAI …
+    分数取各模型最大值；类别 character(4) 优先于 general(0)。
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    t0 = time.time()
+    models = [m for m in models if m]
+    if not models:
+        raise RuntimeError("没有可用的反推模型")
+    if len(models) == 1:
+        r = infer(models[0], image_bytes,
+                  _th_of(models[0], "threshold", threshold),
+                  _th_of(models[0], "char_threshold", char_threshold), limit)
+        r["run_mode"] = "single"
+        r["dropped"] = []
+        r["kept"] = r["count"]
+        r["consensus"] = None
+        r["consensus_only"] = False
+        return r
+
+    parts: dict[str, dict] = {}
+    if serial:
+        for m in models:
+            parts[m["id"]] = infer(m, image_bytes,
+                                   _th_of(m, "threshold", threshold),
+                                   _th_of(m, "char_threshold", char_threshold), 300)
+    else:
+        with ThreadPoolExecutor(max_workers=len(models)) as ex:
+            futs = {m["id"]: ex.submit(infer, m, image_bytes,
+                                       _th_of(m, "threshold", threshold),
+                                       _th_of(m, "char_threshold", char_threshold), 300)
+                    for m in models}
+            parts = {mid: f.result() for mid, f in futs.items()}
+
+    merged: dict[str, dict] = {}
+    per_model: list[dict] = []
+    for m in models:
+        r = parts[m["id"]]
+        short = _short(m["name"])
+        per_model.append({"model": m["name"], "short": short,
+                          "count": r["count"], "ms": r["ms"]})
+        for t in r["tags"]:
+            k = _norm(t["tag"])
+            e = merged.get(k)
+            if e is None:
+                merged[k] = {"tag": t["tag"], "score": t["score"],
+                             "category": t["category"], "src": [short]}
+            else:
+                if short not in e["src"]:
+                    e["src"].append(short)
+                e["score"] = max(e["score"], t["score"])
+                if t["category"] == 4:
+                    e["category"] = 4
+
+    all_tags = list(merged.values())
+    for t in all_tags:
+        t["hits"] = len(t["src"])
+        t["status"] = "both" if t["hits"] > 1 else t["src"][0]
+        t["dropped"] = bool(consensus_only and t["hits"] == 1)
+
+    def rank(t: dict):
+        return (0 if t["category"] == 4 else 1, -t["hits"], -t["score"])
+
+    all_tags.sort(key=rank)
+    all_tags = all_tags[:limit]
+
+    both = [t for t in all_tags if t["hits"] > 1]
+    singles: dict[str, list[dict]] = {}
+    for t in all_tags:
+        if t["hits"] == 1:
+            singles.setdefault(t["src"][0], []).append(t)
+
+    kept = both if consensus_only else all_tags
+    dropped = [t for t in all_tags if t["hits"] == 1] if consensus_only else []
+
+    blocks = []
+    if both:
+        blocks.append(f"【{len(models)} 个模型都认（高置信）】"
+                      + ", ".join(t["tag"] for t in both))
+    if not consensus_only:
+        for short, lst in singles.items():
+            blocks.append(f"【只有 {short} 认（需重点复核）】"
+                          + ", ".join(t["tag"] for t in lst))
+
+    return {
+        "ok": True,
+        "text": "\n".join(blocks),
+        "flat": ", ".join(t["tag"] for t in kept),
+        "tags": all_tags,
+        "count": len(all_tags),
+        "kept": len(kept),
+        "dropped": dropped,
+        "consensus": len(both),
+        "consensus_only": consensus_only,
+        "run_mode": "serial" if serial else "parallel",
+        "model": " + ".join(m["name"] for m in models),
+        "models": per_model,
+        "kind": "multi",
+        "threshold": float(models[0].get("threshold") or 0.35),
+        "threshold2": (float(models[1].get("threshold") or 0.3)
+                       if len(models) > 1 else None),
+        "ms": int((time.time() - t0) * 1000),
+    }

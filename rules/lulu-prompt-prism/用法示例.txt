@@ -1,0 +1,48 @@
+操作指令介绍：
+Mode 1： 原图＋原提示词／元数据转换
+Mode 2：纯图反推
+Mode 3：原图与成品图 Diff 增量修复（局部修复）
+LoRA 锚定：换角色、换装、局部替换
+
+支持模型：Anima / IllustriousXL / Krea2 / Moss
+理论上支持任何模型，Danbooru 常规标签的模型选IllustriousXL，标准标签＋精确描述＋消歧句的模型选Anima，连贯英文自然语言的模型选Krea2或者moss。
+
+模式1用法（以Krea2举例）：
+输入原图+
+【目标底模】：Krea2
+【模式】：Mode 1
+【原始提示词／生成元数据】：XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX。
+
+
+模式2用法（以Krea2举例）：
+输入原图+
+【目标底模】：Krea2
+【模式】：Mode 2
+
+
+模式3用法（以Krea2举例）：
+模式3没有固定用法，一般是用完模式1或模式2后感觉还不是很对，然后才使用模式3来复核进行修复。
+模式1对话后，去实际生成发现反推不够准确的时候输入。
+输入原图+生成的图片
+【目标底模】：Krea2
+【模式】：Mode 3
+【图1】原图
+【图2】本轮生成图
+【上一轮完整英文提示词】（也就是粘贴生成图2时实际使用的完整英文）
+【局部修复】：
+哪里哪里不对，用最简单的话讲清楚。例如：图1里是……图2里变成了……请只修正……，保留……等等.
+
+LoRA 锚定模式用法（范围可选：整套换人 / 只换头保原衣 ）
+一般使用在Mode 1与Mode 2句尾最后面。
+（以Krea2 Mode 1 举例）输入原图
+【目标底模】：Krea2
+【模式】：Mode 1
+【原始提示词／生成元数据】：
+XXXXXXXXXXXXXXXXXXXXXXXXXXXX
+【目标角色 LoRA 锚定信息】
+触发词：YASHU
+角色公共描述：YASHU, fair skin, turquoise blue eyes, long pointed elf ears, long dark eyelashes, and lightly flushed cheeks.
+默认服装描述：She is wearing a fitted glossy white knee-length dress with an asymmetric neckline exposing her left shoulder, a short open two-button placket, long cuffed sleeves, and a wide fitted waistband, along with white low-heeled pumps.
+【接管范围】：整套换人（如果是只想头部是角色那就删除默认服装描述只留触发词跟角色公共描述，接管范围的整套换人修改为只换头保原衣）

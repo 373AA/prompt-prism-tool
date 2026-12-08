@@ -1,0 +1,30 @@
+# ============ 本地配置（含本机绝对路径，不要提交）============
+config.json
+config.local.json
+
+# ============ 模型与权重 ============
+# 体积太大，按 README 里的「下载清单」自己拿
+*.gguf
+*.onnx
+*.onnx_data
+*.safetensors
+models/
+taggers/
+
+# ============ Python ============
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# ============ 运行产物 ============
+runtime/
+logs/
+*.log
+
+# ============ 编辑器 / 系统 ============
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,844 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LuLu 棱镜工作台</title>
+<style>
+  :root{
+    --bg:#15171b; --panel:#1c1f25; --line:#2b3038; --fg:#e6e9ef; --muted:#8b93a1;
+    --accent:#5ec8a0; --accent2:#3d9e7c; --field:#14161a; --warn:#e0a458; --err:#e06c75;
+    --blue:#7aa2d8;
+  }
+  *{box-sizing:border-box}
+  [hidden]{display:none !important}
+  body{margin:0;background:var(--bg);color:var(--fg);
+    font:14px/1.65 "Microsoft YaHei","PingFang SC",system-ui,sans-serif}
+  .wrap{max-width:1320px;margin:0 auto;padding:16px 20px 40px}
+  header{display:flex;align-items:center;gap:14px;padding:4px 0 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  h1{font-size:16px;font-weight:600;margin:0}
+  h1 span{color:var(--accent);font-weight:400;font-size:12px;margin-left:6px}
+  .seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+  .seg button{border:0;border-radius:0;padding:7px 13px;font-size:12.5px;background:transparent;color:var(--muted)}
+  .seg button.on{background:var(--accent2);color:#08120e;font-weight:600}
+  .stat{margin-left:auto;font-size:12px;color:var(--muted);display:flex;gap:13px;align-items:center;flex-wrap:wrap}
+  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#4b525d;margin-right:5px}
+  .dot.on{background:var(--accent)}
+  .dot.warn{background:var(--warn)}
+  main{display:grid;grid-template-columns:430px 1fr;gap:18px;margin-top:16px}
+  @media(max-width:980px){main{grid-template-columns:1fr}}
+  section{min-width:0}
+  label.lb{display:block;font-size:12px;color:var(--muted);margin:12px 0 6px}
+  textarea,input[type=text],input[type=password],select{
+    width:100%;background:var(--field);border:1px solid var(--line);border-radius:8px;
+    color:var(--fg);font:13px/1.65 inherit;padding:9px 11px;outline:none}
+  textarea{min-height:86px;resize:vertical}
+  textarea:focus,input:focus,select:focus{border-color:var(--accent2)}
+  button{background:var(--field);border:1px solid var(--line);border-radius:8px;color:var(--fg);
+    font:13px/1 inherit;padding:8px 13px;cursor:pointer;transition:.15s}
+  button:hover:not(:disabled){border-color:var(--accent2);color:var(--accent)}
+  button:disabled{opacity:.45;cursor:default}
+  button.primary{background:var(--accent2);border-color:var(--accent2);color:#08120e;font-weight:600}
+  button.primary:hover:not(:disabled){background:var(--accent);color:#08120e}
+  .row{display:flex;gap:9px;align-items:center;margin-top:10px}
+  .chk{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}
+  .box{background:var(--panel);border:1px solid var(--line);border-radius:9px;margin-top:10px;overflow:hidden}
+  .box>summary{padding:9px 12px;font-size:12.5px;color:var(--muted);cursor:pointer;user-select:none}
+  .box>summary:hover{color:var(--fg)}
+  .box .bd{padding:0 12px 12px}
+  .hint{font-size:11.5px;color:var(--muted);line-height:1.6;margin:7px 0 0}
+  .drop{position:relative;border:1px dashed var(--line);border-radius:9px;background:var(--field);
+    min-height:120px;display:flex;align-items:center;justify-content:center;cursor:pointer;
+    color:var(--muted);font-size:12.5px;text-align:center;overflow:hidden}
+  .drop.over{border-color:var(--accent);color:var(--accent)}
+  .drop img{max-width:100%;max-height:260px;display:block}
+  .drop .clr{position:absolute;right:6px;top:6px;padding:3px 8px;font-size:11px;display:none}
+  .drop.has .clr{display:block}
+  .slots{display:grid;gap:9px}
+  .slots.two{grid-template-columns:1fr 1fr}
+  .slots.two .drop{min-height:140px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:9px;margin-bottom:11px}
+  .card .hd{display:flex;align-items:center;gap:10px;padding:9px 12px;font-size:12.5px;color:var(--muted);
+    border-bottom:1px solid var(--line)}
+  .card .hd b{color:var(--fg);font-weight:600}
+  .card .hd .sp{margin-left:auto}
+  .card .hd button{padding:5px 11px;font-size:12px}
+  #promptTxt{font:13.5px/1.9 Consolas,"Courier New",monospace;color:#cfe6da;white-space:pre-wrap;word-break:break-word}
+  .prog{padding:9px 12px;border-radius:8px;background:var(--panel);border:1px solid var(--line);
+    font-size:12.5px;color:var(--muted);margin-bottom:11px}
+  .prog b{color:var(--accent);font-weight:600}
+  .prog.err{border-color:var(--err);color:var(--err)}
+  .prog.warn{border-color:var(--warn);color:var(--warn)}
+  #partial{max-height:180px;overflow:auto;margin-top:6px;font:12px/1.6 Consolas,monospace;
+    color:#98a4b3;white-space:pre-wrap;word-break:break-word}
+  .sec{font-size:13px;line-height:1.8;padding:2px 0 8px;border-bottom:1px dashed #242932}
+  .sec:last-child{border-bottom:0}
+  .sec b{display:block;color:var(--accent);font-size:12.5px;margin:6px 0 2px}
+  pre{margin:0;padding:10px 12px;background:#0f1114;border-radius:8px;
+    font:12px/1.7 Consolas,"Courier New",monospace;white-space:pre-wrap;word-break:break-word;max-height:420px;overflow:auto}
+  .empty{display:flex;flex-direction:column;align-items:center;justify-content:center;height:380px;
+    color:var(--muted);font-size:13px;background:var(--panel);border:1px dashed var(--line);border-radius:10px;
+    text-align:center;line-height:2}
+  .toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,16px);opacity:0;
+    background:#0d1411;border:1px solid var(--accent2);color:var(--accent);
+    padding:9px 16px;border-radius:8px;font-size:12.5px;transition:.22s;pointer-events:none;z-index:99}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  .tgt{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+  .tgt button{padding:8px 4px;font-size:12px}
+  .tgt button.on{background:var(--accent2);border-color:var(--accent2);color:#08120e;font-weight:600}
+  .st2{font-size:11.5px;color:var(--muted);margin-top:6px}
+  .st2 b{color:var(--fg);font-weight:500}
+  .tgline{display:flex;gap:7px;align-items:center}
+  .tgline select{flex:1;min-width:0;padding:7px 9px;font-size:12px}
+  .tgline input[type=number]{width:64px;flex:none;padding:7px 6px;font-size:12px;text-align:center}
+  .tgline button{padding:7px 12px;font-size:12px;white-space:nowrap;flex:none}
+  .tgline select:disabled{opacity:.45;cursor:not-allowed}
+  .tglb{font-size:11.5px;color:var(--muted);flex:none}
+  .tagwrap{display:flex;flex-wrap:wrap;justify-content:flex-start;text-align:left;gap:5px;margin-top:7px;max-height:118px;overflow:auto}
+  .tagwrap span{font-size:11px;padding:2px 7px;border-radius:5px;background:#101a16;
+    border:1px solid #24413a;color:#8fd6bb;white-space:nowrap}
+  .tagwrap span.ch{border-color:#4a3a1e;background:#1a1509;color:#e0a458}
+  .tagwrap span.one{border-color:#2b3a4d;background:#0e141a;color:#7aa2d8}
+  .tagwrap span.off{opacity:.4;text-decoration:line-through}
+  .tagwrap.dr span{background:#131313;border-color:#333;color:#8b93a1;text-decoration:line-through}
+  .seg.sm{margin-top:8px;border-radius:7px}
+  .seg.sm button{padding:6px 9px;font-size:11.5px}
+  .tghd{display:flex;align-items:center;gap:8px;margin-top:9px;font-size:11.5px;color:var(--muted)}
+  .tghd b{color:var(--warn);font-weight:500}
+  .mini{padding:3px 9px;font-size:11px;border-radius:6px;margin-left:auto;white-space:nowrap}
+  .dropbox{margin-top:12px;padding-top:11px;border-top:1px dashed var(--line)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>LuLu 棱镜<span>工作台</span></h1>
+
+    <div class="seg" id="segBackend">
+      <button data-b="local" class="on">本地模型</button>
+      <button data-b="api">API</button>
+    </div>
+
+    <div class="stat">
+      <span id="stLocal"></span>
+      <span id="stApi"></span>
+      <span><i class="dot" id="dSkill"></i><span id="stSkill">规则</span></span>
+    </div>
+  </header>
+
+  <main>
+    <!-- ============ 左：输入 ============ -->
+    <section>
+      <div class="seg" id="segMode" style="margin-bottom:10px">
+        <button data-m="mode2" class="on">Mode 2 纯图</button>
+        <button data-m="mode1">Mode 1 带原词</button>
+        <button data-m="mode3">Mode 3 Diff</button>
+      </div>
+
+      <div class="slots" id="slots">
+        <div class="drop" id="drop0" data-slot="0">
+          <input type="file" accept="image/*" hidden>
+          <span class="ph">拖入图片 / 点击选择 / Ctrl+V 粘贴<br><small>图 1 · 原图</small></span>
+          <img hidden alt="">
+          <button class="clr" data-clr="0">×</button>
+        </div>
+        <div class="drop" id="drop1" data-slot="1" hidden>
+          <input type="file" accept="image/*" hidden>
+          <span class="ph">拖入图片 / 点击选择 / Ctrl+V 粘贴<br><small>图 2 · 成品</small></span>
+          <img hidden alt="">
+          <button class="clr" data-clr="1">×</button>
+        </div>
+      </div>
+
+      <div id="wrapTagger">
+        <label class="lb">标签反推模型（无原词时先出一版 booru 标签）</label>
+        <div class="tgline">
+          <select id="selTagger"></select>
+          <input type="number" id="tgTh" min="0.05" max="0.95" step="0.05" value="0.35" title="general 阈值">
+          <button id="btnTagger">反推</button>
+        </div>
+        <div class="tgline" id="wrapTagger2" style="margin-top:6px" hidden>
+          <span class="tglb">第二个</span>
+          <select id="selTagger2"></select>
+          <input type="number" id="tgTh2" step="0.01" min="0" max="1" title="第二个模型的阈值">
+        </div>
+        <div class="st2" id="taggerInfo"></div>
+        <div class="seg sm" id="segTagger">
+          <button data-tm="single">单模型</button>
+          <button data-tm="serial">双模型·串联</button>
+          <button data-tm="parallel">双模型·并发</button>
+        </div>
+        <div class="row" style="margin-top:7px;gap:16px">
+          <label class="chk"><input type="checkbox" id="tgAuto" checked> 原词留空时自动反推</label>
+          <label class="chk"><input type="checkbox" id="tgCons"> 只喂共识</label>
+        </div>
+        <div class="tghd" id="tghd" hidden></div>
+        <div class="tagwrap" id="tagwrap" hidden></div>
+        <div class="tghd" id="drophd" hidden></div>
+        <div class="tagwrap dr" id="dropwrap" hidden></div>
+      </div>
+
+      <div id="wrapMeta">
+        <label class="lb" id="lbMeta">原始提示词 / 生成元数据（可空）</label>
+        <textarea id="meta" placeholder="粘贴 WebUI / Forge 的 PNG Info、Civitai 的 Prompt 块、ComfyUI JSON 或 NovelAI 元数据；留空则先走上面反推，再交给大模型。"></textarea>
+      </div>
+
+      <label class="lb">出图底模</label>
+      <div class="tgt" id="tgts"></div>
+
+      <div class="row">
+        <button class="primary" id="run" style="flex:1">开始反推</button>
+        <label class="chk"><input type="checkbox" id="keep"> 跑完不卸载</label>
+      </div>
+
+      <details class="box">
+        <summary>角色锚定（可选）</summary>
+        <div class="bd">
+          <label class="lb">触发词</label>
+          <input type="text" id="aTrigger" placeholder="多个用逗号分开，可空">
+          <label class="lb">角色公共描述</label>
+          <input type="text" id="aChar" placeholder="例：银色长发、蓝眼、兽耳">
+          <label class="lb">服装触发词</label>
+          <input type="text" id="aOutTrig" placeholder="可空">
+          <label class="lb">默认服装</label>
+          <input type="text" id="aOutfit" placeholder="例：黑色蕾丝吊带裙">
+          <label class="lb">锚定目标位置</label>
+          <input type="text" id="aPos" placeholder="多人时填观者左/中/右，单人可空">
+          <p class="hint">整块留空就不做替换，按原图如实还原。</p>
+        </div>
+      </details>
+
+      <details class="box" id="boxSet">
+        <summary>模型与接口设置</summary>
+        <div class="bd">
+          <label class="lb">本地模型</label>
+          <select id="selModel"></select>
+          <div class="st2" id="modelInfo"></div>
+          <div class="row">
+            <button id="btnStart">启动</button>
+            <button id="btnStop">卸载</button>
+            <button id="btnScan">重扫</button>
+          </div>
+
+          <label class="lb">API 地址（OpenAI 兼容）</label>
+          <input type="text" id="apiUrl" placeholder="https://api.openai.com/v1 或中转站地址">
+          <label class="lb">API Key</label>
+          <input type="password" id="apiKey" placeholder="sk-...（已保存时留空不改）">
+          <label class="lb">API 模型名</label>
+          <input type="text" id="apiModel" placeholder="gpt-5.1 / gemini-3-pro / qwen3-vl-plus">
+          <div class="row">
+            <button id="btnSaveApi">保存</button>
+            <button id="btnTestApi">试连</button>
+          </div>
+
+          <label class="lb">规则目录</label>
+          <input type="text" id="skillDir" spellcheck="false">
+          <p class="hint">指到 lulu-prompt-prism 根目录，里面要有 SKILL.md 和 references。</p>
+        </div>
+      </details>
+
+      <details class="box">
+        <summary>运行日志</summary>
+        <div class="bd"><pre id="log">—</pre></div>
+      </details>
+    </section>
+
+    <!-- ============ 右：结果 ============ -->
+    <section>
+      <div class="empty" id="empty">
+        左边放图，选好底模，点「开始反推」。<br>
+        成品在 Positive 卡片里，一键复制粘进 WebUI。
+      </div>
+
+      <div id="result" hidden>
+        <div class="prog" id="prog"></div>
+        <pre id="partial" hidden></pre>
+
+        <div class="card">
+          <div class="hd"><b id="promptTitle">提示词</b><span id="promptMeta"></span>
+            <span class="sp"></span><button id="copyPrompt">复制</button></div>
+          <div style="padding:11px 12px" id="promptTxt"></div>
+          <div class="dropbox" id="promptDrop" style="padding:11px 12px 12px" hidden>
+            <div class="tghd" style="margin:0">
+              <span>本次丢弃 <b id="promptDropN">0</b> 条（单模型才认，没喂进提示词）</span>
+              <button class="mini" data-copy="promptdrop">复制</button>
+            </div>
+            <div class="tagwrap dr" id="promptDropWrap"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="hd"><b>八段解析</b></div>
+          <div style="padding:4px 12px 10px" id="secs"></div>
+        </div>
+
+        <details class="box">
+          <summary>复核卡</summary>
+          <div class="bd"><pre id="cardTxt"></pre></div>
+        </details>
+
+        <details class="box">
+          <summary>原始输出</summary>
+          <div class="bd"><pre id="rawTxt"></pre></div>
+        </details>
+      </div>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const state = { mode:'mode2', target:'anima', backend:'local', images:[null,null],
+                job:null, timer:null, models:[], cfg:null,
+                tagger:null, metaFromTagger:false, taggerMode:'single' };
+
+function toast(msg){
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._h); t._h = setTimeout(()=>t.classList.remove('show'), 2400);
+}
+async function api(url, opt){
+  const r = await fetch(url, opt);
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+  return j;
+}
+const esc = s => String(s==null?'':s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+/* ---------- 图片 ---------- */
+function compress(file){
+  return new Promise((res, rej)=>{
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = ()=>{
+      const max = 1600;
+      let {width:w, height:h} = img;
+      const k = Math.min(1, max/Math.max(w,h));
+      w = Math.round(w*k); h = Math.round(h*k);
+      const cv = document.createElement('canvas');
+      cv.width = w; cv.height = h;
+      cv.getContext('2d').drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      res(cv.toDataURL('image/jpeg', 0.9));
+    };
+    img.onerror = rej;
+    img.src = url;
+  });
+}
+function paintSlot(i){
+  const box = document.getElementById('drop'+i);
+  const img = box.querySelector('img');
+  const ph = box.querySelector('.ph');
+  if(state.images[i]){
+    img.src = state.images[i]; img.hidden = false; ph.hidden = true; box.classList.add('has');
+  }else{
+    img.hidden = true; img.removeAttribute('src'); ph.hidden = false; box.classList.remove('has');
+  }
+}
+async function takeFiles(i, files){
+  const f = files && files[0];
+  if(!f || !f.type.startsWith('image/')) return;
+  try{ state.images[i] = await compress(f); paintSlot(i); }
+  catch(e){ toast('这张图读不了'); }
+}
+function bindSlot(i){
+  const box = document.getElementById('drop'+i);
+  const input = box.querySelector('input');
+  box.addEventListener('click', e=>{ if(e.target.classList.contains('clr')) return; input.click(); });
+  input.addEventListener('change', e=>{ takeFiles(i, e.target.files); input.value=''; });
+  box.addEventListener('dragover', e=>{ e.preventDefault(); box.classList.add('over'); });
+  box.addEventListener('dragleave', ()=> box.classList.remove('over'));
+  box.addEventListener('drop', e=>{
+    e.preventDefault(); box.classList.remove('over'); takeFiles(i, e.dataTransfer.files);
+  });
+  box.querySelector('.clr').addEventListener('click', e=>{
+    e.stopPropagation(); state.images[i]=null; paintSlot(i);
+  });
+}
+document.addEventListener('paste', e=>{
+  const items = [...(e.clipboardData?.items||[])];
+  const f = items.find(x=>x.type.startsWith('image/'))?.getAsFile();
+  if(f) takeFiles(state.mode==='mode3' && state.images[0] && !state.images[1] ? 1 : 0, [f]);
+});
+
+/* ---------- 模式 ---------- */
+function setMode(m){
+  state.mode = m;
+  $('#segMode').querySelectorAll('button').forEach(b=>b.classList.toggle('on', b.dataset.m===m));
+  const two = m==='mode3';
+  $('#drop1').hidden = !two;
+  $('#slots').classList.toggle('two', two);
+  $('#lbMeta').textContent = two ? '上一轮完整英文提示词（必填）' : '原始提示词 / 生成元数据（可空）';
+  $('#meta').placeholder = two
+    ? '把上一轮已经跑出来的完整英文提示词粘进来，才能算出增量改动。'
+    : '粘贴 WebUI / Forge 的 PNG Info、Civitai 的 Prompt 块、ComfyUI JSON 或 NovelAI 元数据；留空则先走上面反推，再交给大模型。';
+  $('#run').textContent = two ? '生成差异修正' : '开始反推';
+}
+$('#segMode').addEventListener('click', e=>{
+  const b = e.target.closest('button'); if(!b) return; setMode(b.dataset.m);
+});
+
+/* ---------- 反推模型 ---------- */
+const KIND_LABEL = { wd:'WD 系', pixai:'PixAI', camie:'Camie', cl1:'CL v1', cl2:'CL v2' };
+function tgOptions(list, cur){
+  // 下拉框宽度有限，只放「名称 · 体积」，系别挪到 title 里，避免文字被挤出框
+  return list.map(m=>
+    `<option value="${esc(m.id)}"${m.id===cur?' selected':''} title="${esc(m.name)} · ${KIND_LABEL[m.kind]||m.kind} · ${m.size_mb}MB">${esc(m.name)} · ${m.size_mb}MB</option>`).join('');
+}
+function paintTaggers(list, cur, cur2, th2){
+  const sel = $('#selTagger'), sel2 = $('#selTagger2');
+  if(!list || !list.length){
+    sel.innerHTML = '<option value="">没找到反推模型</option>';
+    sel2.innerHTML = '<option value="">没找到反推模型</option>';
+    $('#btnTagger').disabled = true;
+    $('#taggerInfo').textContent = '两个插件目录里没扫到 .onnx + .csv 配对的模型';
+    return;
+  }
+  $('#btnTagger').disabled = false;
+  // 配置里的 id 可能对不上（老配置只存了模型名、或源前缀写错），先按名字兜一层，
+  // 否则会出现「下拉显示 A、实际跑 B」
+  const resolve = (want, fallback)=>{
+    if(!want) return fallback;
+    if(list.some(m=>m.id===want)) return want;
+    const hit = list.find(m=>m.name===want || m.id.endsWith('::'+want));
+    return hit ? hit.id : fallback;
+  };
+  const mainId = resolve(cur, list[0].id);
+  // 第二个：默认挑一个跟第一个不同的
+  const auto2 = list.find(m=>m.id !== mainId) || list[0];
+  let secId = resolve(cur2, auto2.id);
+  if(secId === mainId) secId = auto2.id;
+
+  sel.innerHTML = tgOptions(list, mainId);
+  sel2.innerHTML = tgOptions(list, secId);
+
+  // 第二个模型配自己的阈值框，没存过就用这个模型自带的默认值
+  const m2 = list.find(m=>m.id===secId);
+  const v2 = Number((th2 != null && th2 !== '') ? th2 : (m2 ? m2.threshold : 0.35));
+  $('#tgTh2').value = isNaN(v2) ? '' : v2.toFixed(2);
+
+  const save = (patch)=>{ api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({tagger: patch})}).catch(()=>{}); };
+
+  // 校正过就写回配置，下次不用再猜
+  if(mainId !== cur || secId !== cur2) save({model: mainId, model2: secId});
+
+  sel.onchange = ()=>{
+    const m = list.find(x=>x.id===sel.value);
+    if(!m) return;
+    $('#tgTh').value = m.threshold;
+    state.tagger = m;
+    save({model:m.id, threshold:m.threshold, char_threshold:m.char_threshold});
+    // 主模型换成了第二个用的那个，把第二个自动挪开
+    if(sel2.value === m.id){
+      const other = list.find(x=>x.id !== m.id) || list[0];
+      sel2.value = other.id; secId = other.id;
+      save({model2: other.id});
+    }
+    applyTaggerHint();
+    toast('主模型：'+m.name);
+  };
+  sel2.onchange = ()=>{
+    if(sel2.value === sel.value){ toast('两个模型不能是同一个'); sel2.value = secId; return; }
+    secId = sel2.value;
+    const m2 = list.find(x=>x.id===secId);
+    if(m2) $('#tgTh2').value = Number(m2.threshold).toFixed(2);   // 换模型，阈值跟着换成它的默认值
+    save({model2: secId, threshold2: parseFloat($('#tgTh2').value) || null});
+    applyTaggerHint();
+    toast('第二个：' + (m2?.name || ''));
+  };
+  state.tagger = list.find(x=>x.id===mainId) || list[0];
+}
+$('#tgTh').addEventListener('change', ()=>{
+  api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({tagger:{threshold: parseFloat($('#tgTh').value)||0.35}})}).catch(()=>{});
+});
+$('#tgTh2').addEventListener('change', ()=>{
+  const v = parseFloat($('#tgTh2').value);
+  if(isNaN(v)){ $('#tgTh2').value = ''; return; }
+  api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({tagger:{threshold2: v}})}).catch(()=>{});
+});
+$('#tgAuto').addEventListener('change', ()=>{
+  api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({tagger:{auto: $('#tgAuto').checked}})}).catch(()=>{});
+});
+function applyTaggerHint(){
+  const n = (state.cfg?.taggers || []).length;
+  const m = state.taggerMode || 'single';
+  const cons = $('#tgCons').checked;
+  if(!n) return;
+  const a = $('#selTagger').value ? $('#selTagger').selectedOptions[0]?.textContent.split(' · ')[0] : '';
+  const b = $('#selTagger2').value ? $('#selTagger2').selectedOptions[0]?.textContent.split(' · ')[0] : '';
+  let base = '';
+  if(m === 'single'){
+    base = `单模型：只跑 <b>${esc(a||'未选')}</b>`;
+  }else if(m === 'serial'){
+    base = `串联：先跑 <b>${esc(a||'?')}</b>，再跑 <b>${esc(b||'?')}</b>；模型常驻内存，第二次起不用重载`;
+  }else{
+    base = `并发：<b>${esc(a||'?')}</b> + <b>${esc(b||'?')}</b> 同时跑，抢内存带宽所以不会更快，但一次出齐`;
+  }
+  $('#taggerInfo').innerHTML = base
+    + (cons && m !== 'single' ? '；<b>只喂共识</b>，单模型标签记下来但不进提示词' : '');
+  // 主模型任何时候都能换，双模型只是多跑一个，不是把第一个锁死
+  $('#selTagger').disabled = false;
+  $('#wrapTagger2').hidden = (m === 'single');
+  $('#tgCons').disabled = (m === 'single');
+  $('#segTagger').querySelectorAll('button').forEach(b=>b.classList.toggle('on', b.dataset.tm===m));
+}
+$('#segTagger').addEventListener('click', e=>{
+  const b = e.target.closest('button'); if(!b) return;
+  state.taggerMode = b.dataset.tm;
+  applyTaggerHint();
+  api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({tagger:{mode: state.taggerMode}})}).catch(()=>{});
+  toast({single:'单模型', serial:'双模型·串联', parallel:'双模型·并发'}[state.taggerMode]);
+});
+$('#tgCons').addEventListener('change', ()=>{
+  applyTaggerHint();
+  api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({tagger:{consensus_only: $('#tgCons').checked}})}).catch(()=>{});
+});
+$('#meta').addEventListener('input', ()=>{ state.metaFromTagger = false; });
+
+async function doTagger(){
+  const img = state.images[0];
+  if(!img){ toast('先放一张原图'); return; }
+  const btn = $('#btnTagger');
+  btn.disabled = true; btn.textContent = '跑…';
+  $('#taggerInfo').textContent = '首次加载模型要几秒，之后走缓存…';
+  try{
+    const r = await api('/api/tagger', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({image: img, model: $('#selTagger').value,
+        run_mode: state.taggerMode || 'single',
+        consensus_only: $('#tgCons').checked,
+        threshold: parseFloat($('#tgTh').value)||null,
+        threshold2: parseFloat($('#tgTh2').value)||null})});
+    $('#meta').value = r.text;
+    state.metaFromTagger = true;
+
+    const per = (r.models && r.models.length > 1)
+      ? ' · ' + r.models.map(m=>`${m.short} ${m.count}个/${m.ms}ms`).join(' · ')
+      : '';
+    const 共识 = r.consensus != null ? ` · <b>${r.consensus}</b> 个共识` : '';
+    const dropped = r.dropped || [];
+    const drop = dropped.length ? ` · 丢弃 ${dropped.length} 条` : '';
+    const ths = r.threshold2 != null
+      ? `${Number(r.threshold).toFixed(2)} / ${Number(r.threshold2).toFixed(2)}`
+      : `${Number(r.threshold).toFixed(2)}`;
+    $('#taggerInfo').innerHTML =
+      `<b>${esc(r.model)}</b> · ${r.count} 个标签${共识}${drop} · ${r.ms} ms · 阈值 ${ths}${per}`;
+
+    // 只喂共识时，把被丢掉的那批单独列成一块，一眼看得见丢了什么
+    const hd = $('#tghd'), dh = $('#drophd'), dw = $('#dropwrap');
+    const keptTags = r.tags.filter(t=>!t.dropped);
+    if(dropped.length){
+      hd.hidden = false;
+      hd.innerHTML = `<span>进提示词 <b>${r.kept}</b> 条</span>`;
+      dh.hidden = false;
+      // 丢弃的标签留个出口，方便手动挑回来复用
+      state.dropList = dropped.map(t=>t.tag.replace(/_/g,' '));
+      dh.innerHTML = `<span>已丢弃 <b>${dropped.length}</b> 条（单模型才认，没喂给大模型）</span>
+        <button class="mini" data-copy="drop">复制</button>`;
+      dw.hidden = false;
+      dw.innerHTML = dropped.map(t=>
+        `<span title="${esc((t.src||[]).join(' + '))} · ${t.score}">${esc(t.tag.replace(/_/g,' '))}</span>`).join('');
+    }else{
+      state.dropList = [];
+      hd.hidden = true; hd.textContent = '';
+      dh.hidden = true; dh.textContent = '';
+      dw.hidden = true; dw.innerHTML = '';
+    }
+
+    const wrap = $('#tagwrap');
+    wrap.hidden = false;
+    wrap.innerHTML = keptTags.map(t=>{
+      const cls = t.category===4 ? 'ch' : (t.hits>1 ? '' : 'one');
+      const tip = (t.hits>1 ? t.src.join(' + ') : (t.src?.[0]||'') + ' 单模型')
+                  + ' · ' + t.score;
+      return `<span class="${cls}" title="${esc(tip)}">${esc(t.tag.replace(/_/g,' '))}</span>`;
+    }).join('');
+    toast(`反推完成，${r.count} 个标签`
+      + (r.consensus != null ? `，${r.consensus} 个共识` : '')
+      + (dropped.length ? `，丢弃 ${dropped.length} 条` : ''));
+  }catch(e){
+    $('#taggerInfo').textContent = '反推失败：'+e.message;
+    toast('反推失败');
+  }finally{ btn.disabled = false; btn.textContent = '反推'; }
+}
+$('#btnTagger').addEventListener('click', doTagger);
+
+/* ---------- 后端 ---------- */
+$('#segBackend').addEventListener('click', async e=>{
+  const b = e.target.closest('button'); if(!b) return;
+  state.backend = b.dataset.b;
+  $('#segBackend').querySelectorAll('button').forEach(x=>x.classList.toggle('on', x===b));
+  try{ await api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({backend: state.backend})}); }catch(err){ toast('切换失败'); }
+});
+
+/* ---------- 底模 ---------- */
+function paintTargets(list){
+  const box = $('#tgts');
+  box.innerHTML = list.map(t=>
+    `<button data-t="${t.id}" class="${t.id===state.target?'on':''}">${esc(t.label)}</button>`).join('');
+}
+$('#tgts').addEventListener('click', async e=>{
+  const b = e.target.closest('button'); if(!b) return;
+  state.target = b.dataset.t;
+  paintTargets(state.cfg.targets);
+  try{ await api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({target: state.target})}); toast('底模切到 '+b.textContent); }
+  catch(err){ toast('保存失败'); }
+});
+
+/* ---------- 模型 ---------- */
+function paintModels(sel){
+  const box = $('#selModel');
+  box.innerHTML = state.models.map(m=>
+    `<option value="${esc(m.file)}" ${m.file===sel?'selected':''}>${esc(m.name)}　${m.size_gb}G${m.vision?' · 视觉':''}</option>`
+  ).join('') || '<option value="">没扫到模型</option>';
+  const cur = state.models.find(m=>m.file===sel);
+  $('#modelInfo').innerHTML = cur
+    ? `目录：<b>${esc(cur.dir)}</b>　视觉投影：<b>${cur.mmproj? esc(cur.mmproj.split('\\\\').pop()) : '无（只能纯文本）'}</b>`
+    : '';
+}
+$('#selModel').addEventListener('change', async e=>{
+  const m = state.models.find(x=>x.file===e.target.value);
+  if(!m) return;
+  paintModels(m.file);
+  try{
+    await api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({local_model:m.file, local_mmproj:m.mmproj, local_model_name:m.name})});
+    toast('已切到 '+m.name+'（重新启动后生效）');
+  }catch(err){ toast('保存失败'); }
+});
+$('#btnStart').addEventListener('click', async ()=>{
+  const b = $('#btnStart'); b.disabled = true; b.textContent='启动中…';
+  try{
+    const r = await api('/api/model', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({action:'start'})});
+    toast(r.msg || (r.ok?'已就绪':'启动失败'));
+  }catch(e){ toast('启动失败：'+e.message); }
+  b.disabled = false; b.textContent='启动'; refreshState();
+});
+$('#btnStop').addEventListener('click', async ()=>{
+  try{
+    const r = await api('/api/model', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({action:'stop'})});
+    toast(r.msg||'已卸载');
+  }catch(e){ toast('卸载失败'); }
+  refreshState();
+});
+$('#btnScan').addEventListener('click', async ()=>{
+  const r = await api('/api/scan');
+  state.models = r.models || [];
+  paintModels($('#selModel').value);
+  toast('扫到 '+state.models.length+' 个模型');
+});
+
+/* ---------- API 设置 ---------- */
+$('#btnSaveApi').addEventListener('click', async ()=>{
+  const body = {api: {
+    base_url: $('#apiUrl').value.trim(),
+    model: $('#apiModel').value.trim(),
+  }};
+  const k = $('#apiKey').value.trim();
+  if(k) body.api.key = k; else body.api.key = '__keep__';
+  try{
+    await api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+    $('#apiKey').value=''; toast('已保存'); refreshState();
+  }catch(e){ toast('保存失败'); }
+});
+$('#btnTestApi').addEventListener('click', async ()=>{
+  const b = $('#btnTestApi'); b.disabled=true; b.textContent='试连中…';
+  try{
+    const r = await api('/api/api/test', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({base_url: $('#apiUrl').value.trim(), model: $('#apiModel').value.trim(),
+                            key: $('#apiKey').value.trim() || '__keep__'})});
+    toast(r.ok ? `通了 ${r.ms}ms：${r.reply||''}` : '不通：'+(r.msg||''));
+  }catch(e){ toast('试连失败：'+e.message); }
+  b.disabled=false; b.textContent='试连';
+});
+
+/* ---------- 运行 ---------- */
+$('#run').addEventListener('click', run);
+document.addEventListener('keydown', e=>{
+  if((e.ctrlKey||e.metaKey) && e.key==='Enter'){ e.preventDefault(); run(); }
+});
+async function run(){
+  const imgs = state.images.filter(Boolean);
+  if(!imgs.length){ toast('先放一张图'); return; }
+  if(state.mode==='mode3' && imgs.length<2){ toast('Mode 3 要图1原图和图2成品两张'); return; }
+  if(state.mode==='mode3' && !$('#meta').value.trim()){ toast('Mode 3 要上一轮英文提示词'); return; }
+
+  $('#run').disabled = true;
+  $('#empty').hidden = true; $('#result').hidden = false;
+  $('#prog').className='prog'; $('#prog').innerHTML='提交中…';
+  $('#partial').hidden = true; $('#partial').textContent='';
+  $('#promptTxt').textContent=''; $('#secs').innerHTML=''; $('#cardTxt').textContent='';
+  $('#rawTxt').textContent=''; $('#promptMeta').textContent=''; $('#log').textContent='';
+
+  const body = {
+    mode: state.mode, target: state.target, backend: state.backend, keep: $('#keep').checked,
+    images: imgs, meta: $('#meta').value, prev_en: $('#meta').value,
+    meta_source: state.metaFromTagger ? 'tagger' : 'raw',
+    anchor: {
+      trigger: $('#aTrigger').value, character: $('#aChar').value,
+      outfit_trigger: $('#aOutTrig').value, outfit: $('#aOutfit').value,
+      position: $('#aPos').value,
+    },
+  };
+  try{
+    const r = await api('/api/run', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify(body)});
+    state.job = r.job; poll();
+  }catch(e){
+    $('#prog').className='prog err'; $('#prog').textContent='提交失败：'+e.message;
+    $('#run').disabled=false;
+  }
+}
+function poll(){
+  clearTimeout(state.timer);
+  state.timer = setTimeout(async ()=>{
+    if(!state.job) return;
+    try{
+      const p = await api('/api/progress?id='+state.job);
+      if(p.log && p.log.length) $('#log').textContent = p.log.join('\n');
+      const el = p.elapsed ? ' · '+p.elapsed+'s' : '';
+      if(p.status==='running'){
+        $('#prog').className='prog';
+        $('#prog').innerHTML = '<b>'+esc(p.stage||'…')+'</b>'+el+'　已生成 '+(p.partial||'').length+' 字';
+        if(p.partial){ $('#partial').hidden=false; $('#partial').textContent=p.partial; $('#partial').scrollTop=1e9; }
+        poll(); return;
+      }
+      $('#partial').hidden = true;
+      if(p.status==='done') render(p.result||{}, p);
+      else{
+        $('#prog').className='prog err'; $('#prog').textContent='失败：'+(p.error||'未知')+el;
+        if(p.partial){ $('#partial').hidden=false; $('#partial').textContent=p.partial; }
+      }
+      $('#run').disabled=false;
+    }catch(e){
+      $('#prog').className='prog err'; $('#prog').textContent='轮询失败：'+e.message;
+      $('#run').disabled=false;
+    }
+  }, 800);
+}
+function render(r, p){
+  const warns = p.warnings||[];
+  const el = p.elapsed ? ' · '+p.elapsed+'s' : '';
+  $('#prog').className = 'prog' + (warns.length?' warn':'');
+  $('#prog').textContent = '完成'+el+(r.tokens?` · ${r.tokens} tok`:'')+(warns.length?'　'+warns.join('；'):'');
+
+  // 上次结果可能是别的底模跑出来的，按钮跟着结果走
+  if(r.target && r.target !== state.target){
+    state.target = r.target;
+    if(state.cfg) paintTargets(state.cfg.targets);
+  }
+
+  const kind = (state.cfg?.targets||[]).find(t=>t.id===r.target)?.kind;
+  $('#promptTitle').textContent = (r.target_label||'') + (kind==='prose' ? ' 提示词' : ' 标签串');
+  $('#promptMeta').textContent = (r.model ? '· '+r.model : '')
+    + (r.tagger
+        ? ` · 前置反推 ${r.tagger.count} 个标签`
+          + (r.tagger.consensus != null ? `（${r.tagger.consensus} 共识）` : '')
+          + (r.tagger.run_mode && r.tagger.run_mode !== 'single'
+              ? ` · ${r.tagger.run_mode === 'serial' ? '串联' : '并发'}` : '')
+          + (r.tagger.dropped ? ` · 只喂共识，丢弃 ${r.tagger.dropped} 条` : '')
+        : '');
+  $('#promptTxt').textContent = r.prompt || '（没提取到，点下面原始输出看）';
+  $('#secs').innerHTML = (r.sections||[]).map(s=>
+    `<div class="sec"><b>${s.n}. ${esc(s.title||'')}</b>${esc(s.body||'').replace(/\n/g,'<br>')}</div>`
+  ).join('') || '<div class="sec" style="color:#8b93a1">模型没按八段输出，看原始输出</div>';
+  $('#cardTxt').textContent = r.card || '（无）';
+  $('#rawTxt').textContent = r.raw || '';
+  $('#promptTxt').dataset.prompt = r.prompt || '';
+
+  // 全链路自动反推淘汰掉的那批，摆在提示词卡里，能看能复制
+  const dtags = ((r.tagger && r.tagger.dropped_tags) || []).map(t=>t.replace(/_/g,' '));
+  state.promptDropList = dtags;
+  $('#promptDrop').hidden = !dtags.length;
+  if(dtags.length){
+    $('#promptDropN').textContent = dtags.length;
+    $('#promptDropWrap').innerHTML = dtags.map(t=>`<span>${esc(t)}</span>`).join('');
+  }else{
+    $('#promptDropWrap').innerHTML = '';
+  }
+}
+$('#copyPrompt').addEventListener('click', ()=>{
+  const txt = $('#promptTxt').dataset.prompt || $('#promptTxt').textContent;
+  if(!txt || txt.startsWith('（')){ toast('没有可复制的内容'); return; }
+  copyText(txt);
+});
+// 丢弃标签的复制出口：左侧胶囊区和右侧提示词卡各一个
+document.addEventListener('click', e=>{
+  const b = e.target.closest('[data-copy]'); if(!b) return;
+  const list = b.dataset.copy === 'drop' ? (state.dropList||[]) : (state.promptDropList||[]);
+  if(!list.length){ toast('没有可复制的标签'); return; }
+  copyText(list.join(', '), `已复制 ${list.length} 条丢弃标签`);
+});
+function copyText(txt, msg='已复制'){
+  if(navigator.clipboard && window.isSecureContext !== false){
+    navigator.clipboard.writeText(txt).then(()=>toast(msg), ()=>fallback(txt));
+  }else fallback(txt);
+  function fallback(t){
+    const ta = document.createElement('textarea');
+    ta.value = t; ta.style.position='fixed'; ta.style.opacity='0';
+    document.body.appendChild(ta); ta.select();
+    try{ document.execCommand('copy'); toast(msg); }catch(e){ toast('复制失败，手动选吧'); }
+    document.body.removeChild(ta);
+  }
+}
+
+/* ---------- 初始化 ---------- */
+async function refreshState(){
+  try{
+    const s = await api('/api/state');
+    state.cfg = s;
+    state.backend = s.backend || 'local';
+    state.target = s.target || 'anima';
+    state.models = s.models || [];
+
+    $('#segBackend').querySelectorAll('button').forEach(b=>b.classList.toggle('on', b.dataset.b===state.backend));
+    paintTargets(s.targets || []);
+    paintModels(s.local.model);
+    paintTaggers(s.taggers || [], s.tagger?.model, s.tagger?.model2, s.tagger?.threshold2);
+    $('#tgTh').value = s.tagger?.threshold ?? 0.35;
+    $('#tgAuto').checked = s.tagger?.auto !== false;
+    $('#tgCons').checked = !!s.tagger?.consensus_only;
+    state.taggerMode = s.tagger?.mode || 'single';
+    applyTaggerHint();
+    $('#apiUrl').value = s.api.base_url || '';
+    $('#apiModel').value = s.api.model || '';
+    $('#apiKey').placeholder = s.api.has_key ? `已保存 ${s.api.key_masked}（留空不改）` : 'sk-...';
+    $('#skillDir').value = s.skill.dir || '';
+    $('#keep').checked = !s.auto_unload;
+
+    $('#stLocal').innerHTML = `<i class="dot ${s.local.ready?'on':(s.local.exe_ok?'':'warn')}"></i>${esc((s.local.name||'未选模型').slice(0,28))}`;
+    $('#stApi').innerHTML = `<i class="dot ${s.api.has_key?'on':''}"></i>${s.api.has_key? 'API 已配' : 'API 未配'}`;
+    $('#dSkill').className = 'dot ' + (s.skill.ok?'on':'warn');
+    $('#stSkill').textContent = s.skill.ok ? '规则就绪' : '规则缺失';
+  }catch(e){ toast('读取状态失败：'+e.message); }
+}
+async function boot(){
+  bindSlot(0); bindSlot(1);
+  setMode('mode2');
+  await refreshState();
+  $('#skillDir').addEventListener('change', async e=>{
+    await api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({skill_dir: e.target.value.trim()})});
+    refreshState();
+  });
+  try{
+    const last = await api('/api/last');
+    if(last && last.result){
+      $('#empty').hidden = true; $('#result').hidden = false;
+      render(last.result, {warnings: last.warnings||[], elapsed: last.elapsed||0});
+    }
+  }catch(e){}
+}
+boot();
+</script>
+</body>
+</html>
