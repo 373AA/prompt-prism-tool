@@ -678,9 +678,21 @@ class Handler(SimpleHTTPRequestHandler):
             if best < char_min and use_api:
                 g = charid.ask(raw, cfg)
                 if g.get("ok"):
-                    tags.insert(0, {"tag": g["tag"], "score": g.get("confidence", 0),
-                                    "category": 4, "src": ["Doubao"], "hits": 1,
-                                    "status": "doubao", "dropped": False})
+                    # 本地已经给了同名角色标签时不再重复插入，只把它提到最前
+                    _k = g["tag"].lower().replace(" ", "_")
+                    _hit = next((t for t in tags
+                                 if t["tag"].lower().replace(" ", "_") == _k), None)
+                    if _hit is not None:
+                        tags.remove(_hit)
+                        _hit["score"] = max(float(_hit.get("score") or 0),
+                                            float(g.get("confidence", 0) or 0))
+                        _hit["status"] = "doubao"
+                        _hit["src"] = list(dict.fromkeys(list(_hit.get("src") or []) + ["Doubao"]))
+                        tags.insert(0, _hit)
+                    else:
+                        tags.insert(0, {"tag": g["tag"], "score": g.get("confidence", 0),
+                                        "category": 4, "src": ["Doubao"], "hits": 1,
+                                        "status": "doubao", "dropped": False})
                     char.update({"from": "doubao", "tag": g["tag"],
                                  "character": g.get("character"), "work": g.get("work"),
                                  "confidence": g.get("confidence", 0),

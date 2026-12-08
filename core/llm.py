@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import time
@@ -141,7 +142,8 @@ def _endpoint(base_url: str) -> str:
         return ""
     if u.endswith("/chat/completions"):
         return u
-    if u.endswith("/v1"):
+    if u.endswith("/v1") or re.search(r"/v\d+[a-z0-9]*$", u):
+        # 方舟这类地址本身就是 .../api/v3，再接 /v1 会 404
         return u + "/chat/completions"
     return u + "/v1/chat/completions"
 
