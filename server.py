@@ -49,6 +49,8 @@ DEFAULT_CONF = {
             "hf_base": "https://hf-mirror.com",
             "gh_proxy": "https://gh-proxy.com/",
             "proxy": ""},                         # 留空则自动探测 7897/7890 等本地代理
+    "charid": {"model": "doubao-seed-1-6-vision-250815",
+               "base_url": "https://ark.cn-beijing.volces.com/api/v3"},
     "tagger": {"model": "", "model2": "", "threshold": 0.35, "threshold2": None,
                "char_threshold": 0.85,
                "limit": 60, "auto": True, "pure": False,
@@ -507,8 +509,24 @@ class Handler(SimpleHTTPRequestHandler):
                     a[k] = v
             if "tagger" in body and isinstance(body["tagger"], dict):
                 cfg.setdefault("tagger", {}).update(body["tagger"])
+            if "charid" in body and isinstance(body["charid"], dict):
+                # key 不落 config，单独走 /api/charid/key 写本地凭据文件
+                c = cfg.setdefault("charid", {})
+                for k, v in body["charid"].items():
+                    if k != "key":
+                        c[k] = v
             save_conf(cfg)
             return self._json({"ok": True})
+
+        if path == "/api/charid/key":
+            body = self._body()
+            return self._json(charid.save_key(body.get("key") or ""))
+
+        if path == "/api/charid/test":
+            body = self._body()
+            r = charid.ping(load_conf(), body.get("key") or "",
+                            body.get("base_url") or "", body.get("model") or "")
+            return self._json(r)
 
         if path == "/api/model":
             body = self._body()

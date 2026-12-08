@@ -120,6 +120,20 @@ def _parse(text: str) -> dict:
             "confidence": round(cf, 2), "raw": text}
 
 
+def _http_msg(e) -> str:
+    """把方舟的错误 JSON 压成一句人话，别把整段原始响应甩到界面上。"""
+    try:
+        raw = e.read().decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001
+        return f"{e.code}"
+    try:
+        msg = json.loads(raw)["error"]["message"]
+    except Exception:  # noqa: BLE001
+        msg = raw
+    msg = str(msg).split("Request id")[0].strip().rstrip(",")
+    return f"{e.code}：{msg[:120]}"
+
+
 def ask(image_bytes: bytes, cfg: dict | None = None, timeout: int = 45) -> dict:
     """返回 {ok, tag, character, work, confidence, model, ms, msg}。"""
     c = conf(cfg)
@@ -168,9 +182,8 @@ def ask(image_bytes: bytes, cfg: dict | None = None, timeout: int = 45) -> dict:
                 d = json.loads(r.read().decode())
             break
         except urllib.error.HTTPError as e:
-            detail = e.read().decode("utf-8", "replace")[:300]
             return {"ok": False, "reason": f"http_{e.code}",
-                    "msg": f"接口返回 {e.code}：{detail}", "model": c["model"]}
+                    "msg": "豆包接口 " + _http_msg(e), "model": c["model"]}
         except Exception as e:  # noqa: BLE001
             last = e
             if not proxy:
@@ -197,4 +210,55 @@ def status(cfg: dict | None = None) -> dict:
     p = SECRET_FILES[0]
     return {"enabled": c["enabled"], "model": c["model"], "base": c["base"],
             "has_key": bool(c["key"]), "src": c["src"],
+            "tail": (c["key"][-4:] if c["key"] else ""),
             "file": str(p), "file_exists": p.is_file()}
+
+
+HEAD = """# 火山方舟 API Key（豆包视觉）
+# 由工作台「模型与接口设置 → 豆包角色识别」写入；这一行以下只放一个 key。
+# 文件在项目目录之外，git 扫不到，也不会被打包带走。
+"""
+
+
+def save_key(key: str) -> dict:
+    """把 key 落到本地凭据文件（项目外）。传空字符串等于清空。"""
+    p = SECRET_FILES[0]
+    p.parent.mkdir(parents=True, exist_ok=True)
+    k = (key or "").strip()
+    if not k:
+        p.write_text(HEAD, encoding="utf-8")
+        return {"ok": True, "cleared": True, "file": str(p)}
+    p.write_text(HEAD + "\n" + k + "\n", encoding="utf-8")
+    try:
+        os.chmod(p, 0o600)
+    except OSError:
+        pass
+    return {"ok": True, "file": str(p), "tail": k[-4:]}
+
+
+def ping(cfg: dict | None = None, key: str = "", base: str = "", model: str = "") -> dict:
+    """试连：发一句纯文本，200 就说明 key 和模型名都对，不用真烧一次图片 token。"""
+    c = conf(cfg)
+    k = (key or "").strip() or c["key"]
+    if not k:
+        return {"ok": False, "msg": "没填 key"}
+    b = ((base or "").strip() or c["base"]).rstrip("/")
+    m = (model or "").strip() or c["model"]
+    body = {"model": m, "messages": [{"role": "user", "content": "只回两个字：可用"}],
+            "max_tokens": 8, "temperature": 0}
+    req = urllib.request.Request(
+        b + "/chat/completions", data=json.dumps(body).encode(), method="POST",
+        headers={"Content-Type": "application/json", "Authorization": "Bearer " + k,
+                 "User-Agent": "lulu-prism/1.0", "Accept": "application/json"})
+    op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    t0 = time.time()
+    try:
+        with op.open(req, timeout=30) as r:
+            d = json.loads(r.read().decode())
+        txt = (d.get("choices") or [{}])[0].get("message", {}).get("content", "")
+        return {"ok": True, "ms": int((time.time() - t0) * 1000),
+                "model": m, "reply": str(txt)[:40]}
+    except urllib.error.HTTPError as e:
+        return {"ok": False, "code": e.code, "msg": _http_msg(e)}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "msg": f"连不上：{e}"}

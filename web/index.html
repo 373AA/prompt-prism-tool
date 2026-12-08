@@ -287,6 +287,17 @@
             <button id="btnTestApi">试连</button>
           </div>
 
+          <label class="lb">豆包角色识别（可选，「纯反推」页用）</label>
+          <input type="password" id="arkKey" placeholder="ARK_API_KEY（已保存时留空不改）">
+          <input type="text" id="arkModel" placeholder="doubao-seed-1-6-vision-250815">
+          <input type="text" id="arkBase" placeholder="https://ark.cn-beijing.volces.com/api/v3">
+          <div class="row">
+            <button id="btnSaveArk">保存</button>
+            <button id="btnTestArk">试连</button>
+            <button id="btnClearArk">清除 key</button>
+          </div>
+          <div class="st2" id="arkInfo"></div>
+
           <label class="lb">规则目录</label>
           <input type="text" id="skillDir" spellcheck="false">
           <p class="hint">指到 lulu-prompt-prism 根目录，里面要有 SKILL.md 和 references。</p>
@@ -762,8 +773,8 @@ async function pdInit(){
     const srcName = {env:'环境变量 ARK_API_KEY', file:'本地凭据文件', config:'配置文件'}[s.src];
     $('#pdArkInfo').innerHTML = s.has_key
       ? `已读到 <code>ARK_API_KEY</code>（来自 ${esc(srcName)}） · 模型 <b>${esc(s.model)}</b><br>${esc(s.base)}`
-      : `没读到 key。把火山方舟的 Key 粘进 <code>${esc(s.file)}</code> 这一行文件里，保存后点下面的按钮刷新即可。`
-        + `<br>也可以用环境变量 <code>ARK_API_KEY</code>。`;
+      : `没读到 key。到「模型与接口设置 → 豆包角色识别」填一次就行，保存后这里点「重新检测」。`
+        + `<br>也支持环境变量 <code>ARK_API_KEY</code>。`;
     if(!s.has_key){
       $('#pdCharApi').checked = false;
       $('#pdCharApiInfo').textContent = '未配置凭证，角色那一步会跳过';
@@ -973,6 +984,60 @@ $('#btnTestApi').addEventListener('click', async ()=>{
   }catch(e){ toast('试连失败：'+e.message); }
   b.disabled=false; b.textContent='试连';
 });
+
+/* ---------- 豆包角色识别 ---------- */
+const ARK_SRC = {env:'环境变量', file:'本地凭据文件', config:'配置文件'};
+async function arkLoad(){
+  try{
+    const s = await api('/api/charid/status');
+    if(!$('#arkModel').value) $('#arkModel').value = s.model;
+    if(!$('#arkBase').value) $('#arkBase').value = s.base;
+    $('#arkInfo').innerHTML = s.has_key
+      ? `已保存（来自 ${ARK_SRC[s.src] || s.src}，尾号 <b>${esc(s.tail || '****')}</b>）`
+      : `没配 key。不配也能用「纯反推」，只是角色那一步跳过。`;
+    $('#pdArkInfo').textContent = '';
+  }catch(e){ /* 忽略 */ }
+}
+$('#btnSaveArk').addEventListener('click', async ()=>{
+  const k = $('#arkKey').value.trim();
+  try{
+    await api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({charid: {model: $('#arkModel').value.trim(),
+                                     base_url: $('#arkBase').value.trim()}})});
+    if(k){
+      const r = await api('/api/charid/key', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({key: k})});
+      $('#arkKey').value = '';
+      if(r.tail) $('#arkInfo').dataset.tail = r.tail;
+    }
+    toast('已保存'); await arkLoad(); $('#pdArkInfo').textContent = '';
+  }catch(e){ toast('保存失败'); }
+});
+$('#btnClearArk').addEventListener('click', async ()=>{
+  try{
+    await api('/api/charid/key', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({key: ''})});
+    $('#arkKey').value=''; toast('key 已清除'); await arkLoad();
+  }catch(e){ toast('清除失败'); }
+});
+$('#btnTestArk').addEventListener('click', async ()=>{
+  const b = $('#btnTestArk'); b.disabled=true; b.textContent='试连中…';
+  try{
+    const r = await api('/api/charid/test', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({key: $('#arkKey').value.trim(),
+                            model: $('#arkModel').value.trim(),
+                            base_url: $('#arkBase').value.trim()})});
+    if(r.ok){
+      toast(`通了 ${r.ms}ms：${r.reply || ''}`);
+      $('#arkInfo').innerHTML = `试连成功 · 模型 <b>${esc(r.model)}</b> · ${r.ms} ms`;
+    }else{
+      toast('不通：' + (r.msg || ''));
+      $('#arkInfo').textContent = '试连失败：' + (r.msg || '');
+    }
+  }catch(e){ toast('试连失败：'+e.message); }
+  b.disabled=false; b.textContent='试连';
+});
+arkLoad();
 
 /* ---------- 运行 ---------- */
 $('#run').addEventListener('click', run);
