@@ -54,7 +54,7 @@ DEFAULT_CONF = {
     "tagger": {"model": "", "model2": "", "threshold": 0.35, "threshold2": None,
                "char_threshold": 0.85,
                "limit": 60, "auto": True, "pure": False,
-               "mode": "serial", "consensus_only": True},
+               "mode": "serial", "consensus_only": True, "char_api": True},
 }
 
 JOBS: dict[str, dict] = {}
@@ -474,6 +474,7 @@ class Handler(SimpleHTTPRequestHandler):
                     "pure": bool(tg.get("pure")),
                     "mode": tg.get("mode", "single"),
                     "consensus_only": tg.get("consensus_only", False),
+                    "char_api": tg.get("char_api", True),
                 },
             })
 

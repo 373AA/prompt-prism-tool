@@ -227,6 +227,9 @@
           <label class="chk"><input type="checkbox" id="tgAuto" checked> 原词留空时自动反推</label>
           <label class="chk"><input type="checkbox" id="tgCons"> 只喂共识</label>
         </div>
+        <label class="chk" style="margin-top:7px"><input type="checkbox" id="charApi" checked>
+          认不出角色时问豆包</label>
+        <div class="st2" id="charApiInfo"></div>
         <div class="tghd" id="tghd" hidden></div>
         <div class="tagwrap" id="tagwrap" hidden></div>
         <div class="tghd" id="drophd" hidden></div>
@@ -677,6 +680,19 @@ $('#tgCons').addEventListener('change', ()=>{
   api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({tagger:{consensus_only: $('#tgCons').checked}})}).catch(()=>{});
 });
+// 「认不出角色时问豆包」两个面板共用一个配置，勾到哪边都同步
+function saveCharApi(v){
+  api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({tagger:{char_api: v}})}).catch(()=>{});
+}
+$('#charApi').addEventListener('change', ()=>{
+  $('#pdCharApi').checked = $('#charApi').checked;
+  saveCharApi($('#charApi').checked);
+});
+$('#pdCharApi').addEventListener('change', ()=>{
+  $('#charApi').checked = $('#pdCharApi').checked;
+  saveCharApi($('#pdCharApi').checked);
+});
 $('#meta').addEventListener('input', ()=>{ state.metaFromTagger = false; });
 
 async function doTagger(){
@@ -890,7 +906,8 @@ $('#pdArkRe').addEventListener('click', async ()=>{
     const s = await api('/api/charid/status');
     if(s.has_key){
       $('#pdCharApi').checked = true;
-      $('#pdCharApiInfo').textContent = '';
+      $('#charApi').checked = true;
+      $('#pdCharApiInfo').textContent = ''; $('#charApiInfo').textContent = '';
       toast('读到 key 了（' + ({env:'环境变量',file:'本地文件',config:'配置文件'}[s.src]||s.src) + '）');
     }else{
       toast('还是没读到 key');
@@ -1063,6 +1080,7 @@ async function run(){
     images: imgs, meta: $('#meta').value, prev_en: $('#meta').value,
     meta_source: state.metaFromTagger ? 'tagger' : 'raw',
     pure: state.pure,
+    char_api: $('#charApi').checked,
     anchor: {
       trigger: $('#aTrigger').value, character: $('#aChar').value,
       outfit_trigger: $('#aOutTrig').value, outfit: $('#aOutfit').value,
@@ -1209,6 +1227,15 @@ async function refreshState(){
     $('#tgTh').value = s.tagger?.threshold ?? 0.35;
     $('#tgAuto').checked = s.tagger?.auto !== false;
     $('#tgCons').checked = !!s.tagger?.consensus_only;
+    const charApiOn = s.tagger?.char_api !== false;
+    $('#charApi').checked = charApiOn;
+    $('#pdCharApi').checked = charApiOn;
+    api('/api/charid/status').then(st=>{
+      if(!st.has_key){
+        $('#charApiInfo').textContent = '没读到 key，角色那一步会跳过（到「模型与接口设置 → 豆包角色识别」填一次）';
+        $('#pdCharApiInfo').textContent = '未配置凭证，角色那一步会跳过';
+      }
+    }).catch(()=>{});
     state.pure = !!s.tagger?.pure;
     syncPureUI();
     setMode(state.mode);
