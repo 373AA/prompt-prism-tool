@@ -384,7 +384,11 @@ class Launcher(tk.Tk):
     def _probe(port) -> bool:
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/state", timeout=2.5) as r:
-                return r.status == 200
+                if r.status != 200:
+                    return False
+                # 端口上的 200 未必是本工作台，认一下 /api/state 的结构
+                data = json.loads(r.read().decode("utf-8", "ignore") or "{}")
+                return "targets" in data
         except Exception:
             return False
 
