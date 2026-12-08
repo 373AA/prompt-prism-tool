@@ -11,6 +11,8 @@ config.local.json
 *.safetensors
 models/
 taggers/
+# 向导装下来的运行体（llama-server + 全套 dll，约 1.4 GB）
+bin/
 
 # ============ Python ============
 __pycache__/

@@ -113,10 +113,49 @@
   .tghd{display:flex;align-items:center;gap:8px;margin-top:9px;font-size:11.5px;color:var(--muted)}
   .tghd b{color:var(--warn);font-weight:500}
   .mini{padding:3px 9px;font-size:11px;border-radius:6px;margin-left:auto;white-space:nowrap}
+
+  /* ===== 环境向导 ===== */
+  #wiz{position:fixed;inset:0;background:rgba(10,12,15,.88);z-index:99;
+    display:flex;align-items:flex-start;justify-content:center;padding:44px 18px;overflow:auto}
+  .wizcard{width:min(780px,100%);background:var(--panel);border:1px solid var(--line);
+    border-radius:14px;padding:26px 28px 22px;box-shadow:0 24px 70px rgba(0,0,0,.55)}
+  .wizcard h2{margin:0 0 6px;font-size:19px;font-weight:600}
+  .wizsub{color:var(--muted);font-size:12.5px;margin-bottom:16px}
+  .wizrow{display:flex;gap:13px;padding:14px 0;border-top:1px solid var(--line)}
+  .wizrow .ico{flex:none;width:20px;text-align:center;font-size:14px;color:var(--muted);line-height:1.6}
+  .wizrow.ok .ico{color:var(--accent)}
+  .wizrow.warn .ico{color:var(--warn)}
+  .wizrow.bad .ico{color:var(--err)}
+  .wizrow .bd{flex:1;min-width:0}
+  .wizrow .nm{font-size:13.5px;font-weight:600}
+  .wizrow .nm em{font-style:normal;font-size:11px;color:var(--muted);font-weight:400;margin-left:7px}
+  .wizrow .ds{font-size:12px;color:var(--muted);margin-top:2px;word-break:break-all}
+  .wizrow .ac{flex:none;align-self:center;display:flex;flex-direction:column;gap:6px;align-items:flex-end}
+  .wizrow .ac button{font-size:12px;padding:6px 13px;white-space:nowrap}
+  .wizbar{height:4px;background:var(--field);border-radius:3px;margin-top:9px;overflow:hidden;max-width:420px}
+  .wizbar i{display:block;height:100%;width:0;background:var(--accent2);transition:width .35s}
+  .wizmsg{font-size:11.5px;color:var(--muted);margin-top:5px;word-break:break-all}
+  .wizfoot{display:flex;gap:10px;align-items:center;margin-top:20px;padding-top:18px;border-top:1px solid var(--line);flex-wrap:wrap}
+  .wizfoot .sp{margin-left:auto;font-size:11.5px;color:var(--muted)}
+  .wizfoot button{padding:8px 18px}
   .dropbox{margin-top:12px;padding-top:11px;border-top:1px dashed var(--line)}
 </style>
 </head>
 <body>
+<!-- ============ 环境向导 ============ -->
+<div id="wiz" hidden>
+  <div class="wizcard">
+    <h2>运行环境自检</h2>
+    <div class="wizsub" id="wizSub">正在检查…</div>
+    <div id="wizRows"></div>
+    <div class="wizfoot">
+      <button class="primary" id="wizGo" disabled>进入工作台</button>
+      <button id="wizSkip">先跳过</button>
+      <span class="sp" id="wizFoot"></span>
+    </div>
+  </div>
+</div>
+
 <div class="wrap">
   <header>
     <h1>LuLu 棱镜<span>工作台</span></h1>
@@ -130,6 +169,7 @@
       <span id="stLocal"></span>
       <span id="stApi"></span>
       <span><i class="dot" id="dSkill"></i><span id="stSkill">规则</span></span>
+      <span id="stEnvWrap" style="cursor:pointer" title="点开环境自检"><i class="dot" id="dEnv"></i><span id="stEnv">环境</span></span>
     </div>
   </header>
 
@@ -864,6 +904,134 @@ async function refreshState(){
     $('#stSkill').textContent = s.skill.ok ? '规则就绪' : '规则缺失';
   }catch(e){ toast('读取状态失败：'+e.message); }
 }
+/* ================= 环境自检与补全 ================= */
+const ENV = {snap:null, cat:[]};
+
+function fmtMB(n){ return n >= 1024*1024*1024 ? (n/1073741824).toFixed(1)+' GB' : Math.round(n/1048576)+' MB'; }
+
+async function envLoad(){
+  const [s, c] = await Promise.all([
+    fetch('/api/env').then(r=>r.json()),
+    fetch('/api/env/catalog').then(r=>r.json()).catch(()=>({items:[]}))
+  ]);
+  ENV.snap = s; ENV.cat = (c.items || []);
+  const d = $('#dEnv'), t = $('#stEnv');
+  d.className = 'dot ' + (s.ready ? 'on' : 'warn');
+  t.textContent = s.ready ? '环境就绪' : '环境缺项';
+  envPaint();
+  return s;
+}
+
+function envPaint(){
+  const s = ENV.snap; if(!s) return;
+  const item = id => ENV.cat.find(x => x.id === id) || {label:id, size:0, installed:false};
+  const rows = [];
+
+  // ① Python 依赖
+  const bad = s.deps.filter(x => !x.ok);
+  rows.push({
+    cls: bad.length ? 'warn' : 'ok', ico: bad.length ? '▲' : '●',
+    nm: 'Python 依赖', tag: bad.length ? '缺 ' + bad.length + ' 个' : '已装',
+    ds: s.deps.map(x => `${x.label}${x.ok ? ' ' + x.version : ''}`).join(' · ') +
+        (bad.length ? `　（缺了只影响标签反推，纯大模型档照样能用）` : ''),
+    act: bad.length ? [{what:'deps', label:'安装'}] : []
+  });
+
+  // ② llama-server
+  rows.push({
+    cls: s.llama.ok ? 'ok' : 'bad', ico: s.llama.ok ? '●' : '✕',
+    nm: 'llama-server', tag: s.llama.ok ? '已就绪' : '缺失',
+    ds: s.llama.ok ? s.llama.path : '本地后端要靠它起 9B。不下也行——切到 API 通道，填个接口地址就能用',
+    act: s.llama.ok ? [] : [{what:'llama', label:'下载 ' + fmtMB(item('llama').size)}]
+  });
+
+  // ③ 本地模型
+  const mdl = ENV.cat.filter(x => x.kind === 'model' && !x.installed);
+  rows.push({
+    cls: s.models.ok ? 'ok' : 'warn', ico: s.models.ok ? '●' : '▲',
+    nm: '本地模型 + mmproj', tag: s.models.ok ? `${s.models.count} 个模型 / ${s.models.mmproj} 个投影` : '空',
+    ds: s.models.ok
+        ? (s.models.roots || []).join('  ·  ')
+        : 'models 目录里还没有 .gguf。挑下面任意一项下，或者把自己已有的模型丢进去再点右上角刷新',
+    act: s.models.ok ? [] : mdl.map(x => ({what:x.id, label:`${x.short || x.label} · ${fmtMB(x.size)}`}))
+  });
+
+  // ④ 反推权重
+  const tgs = ENV.cat.filter(x => x.kind === 'tagger' && !x.installed);
+  rows.push({
+    cls: s.taggers.ok ? 'ok' : 'warn', ico: s.taggers.ok ? '●' : '▲',
+    nm: '反推权重', tag: s.taggers.ok ? s.taggers.count + ' 个可用' : '没扫到',
+    ds: s.taggers.ok
+        ? s.taggers.items.map(x => `${x.name}（${x.size_mb} MB）`).join(' · ')
+        : '可选。不下就是纯看图模式，长尾小物件容易漏',
+    act: s.taggers.ok ? [] : tgs.map(x => ({what:x.id, label:`${x.short || x.label} · ${fmtMB(x.size)}`}))
+  });
+
+  // ⑤ 规则库
+  rows.push({
+    cls: s.rules.ok ? 'ok' : 'bad', ico: s.rules.ok ? '●' : '✕',
+    nm: '提示词规则库', tag: s.rules.ok ? '已就绪' : '缺失',
+    ds: s.rules.dir + (s.rules.ok ? '' : '　（包里自带，丢回来就行）'),
+    act: []
+  });
+
+  $('#wizRows').innerHTML = rows.map(r => `
+    <div class="wizrow ${r.cls}">
+      <div class="ico">${r.ico}</div>
+      <div class="bd">
+        <div class="nm">${r.nm}${r.tag ? `<em>${r.tag}</em>` : ''}</div>
+        <div class="ds">${r.ds || ''}</div>
+        <div class="wizbar" hidden><i></i></div>
+        <div class="wizmsg" hidden></div>
+      </div>
+      <div class="ac">${(r.act || []).map(a => `<button data-what="${a.what}">${a.label}</button>`).join('')}</div>
+    </div>`).join('');
+
+  $('#wizRows').querySelectorAll('button[data-what]')
+      .forEach(b => b.onclick = () => envInstall(b.dataset.what, b));
+
+  $('#wizGo').disabled = !s.ready;
+  $('#wizSub').textContent = s.ready
+      ? '运行环境齐了，直接开工。'
+      : '缺的东西点右边按钮补，装完不用重启服务。API 通道只要填了接口地址也能直接用。';
+  $('#wizFoot').textContent = `Python ${s.python.version} · 检查于 ${s.checked_at}`;
+}
+
+async function envInstall(what, btn){
+  const row = btn.closest('.wizrow');
+  const bar = row.querySelector('.wizbar'), fill = bar.querySelector('i');
+  const msg = row.querySelector('.wizmsg');
+  btn.disabled = true; const oldTxt = btn.textContent; btn.textContent = '启动…';
+  bar.hidden = false; msg.hidden = false; msg.textContent = '正在连服务器…';
+  try{
+    const r = await fetch('/api/env/install', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({what})}).then(x => x.json());
+    if(r.error) throw new Error(r.error);
+    const tick = async () => {
+      let t;
+      try{ t = await fetch('/api/env/task?id=' + r.task).then(x => x.json()); }
+      catch(e){ setTimeout(tick, 1500); return; }
+      const pct = t.total ? Math.min(100, Math.round(t.done / t.total * 100)) : 0;
+      fill.style.width = pct + '%';
+      const sp = t.speed ? ' · ' + (t.speed / 1048576).toFixed(1) + ' MB/s' : '';
+      msg.textContent = (t.stage || '') +
+        (t.total ? `　${fmtMB(t.done)} / ${fmtMB(t.total)} · ${pct}%` : '') + sp;
+      if(t.status === 'running'){ setTimeout(tick, 900); return; }
+      if(t.status === 'done'){
+        btn.textContent = '完成'; msg.textContent = '装好了';
+        setTimeout(() => envLoad(), 500);
+      }else{
+        btn.disabled = false; btn.textContent = oldTxt;
+        msg.textContent = '失败：' + (t.msg || '看服务端控制台');
+      }
+    };
+    tick();
+  }catch(e){
+    btn.disabled = false; btn.textContent = oldTxt;
+    msg.textContent = '启动失败：' + e.message;
+  }
+}
+
 async function boot(){
   bindSlot(0); bindSlot(1);
   setMode('mode2');
@@ -879,6 +1047,15 @@ async function boot(){
       $('#empty').hidden = true; $('#result').hidden = false;
       render(last.result, {warnings: last.warnings||[], elapsed: last.elapsed||0});
     }
+  }catch(e){}
+
+  // 环境自检：缺东西就把向导推到脸上，齐了就安静呆着
+  $('#stEnvWrap').onclick = () => { $('#wiz').hidden = false; envLoad().catch(()=>{}); };
+  $('#wizSkip').onclick = () => { $('#wiz').hidden = true; };
+  $('#wizGo').onclick = () => { $('#wiz').hidden = true; refreshState(); };
+  try{
+    const e = await envLoad();
+    if(!e.ready) $('#wiz').hidden = false;
   }catch(e){}
 }
 boot();

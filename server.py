@@ -14,7 +14,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from core import llm, models, prompt, tagger
+from core import env, llm, models, prompt, tagger
 
 ROOT = Path(__file__).resolve().parent
 CONF_PATH = ROOT / "config.json"
@@ -44,6 +44,11 @@ DEFAULT_CONF = {
     "max_tokens": 4000,
     "chat_template_kwargs": {"enable_thinking": False},
     "auto_unload": True,
+    "env": {"wizard": True,                       # 缺东西时首次启动弹向导
+            "pip_index": "https://pypi.tuna.tsinghua.edu.cn/simple",
+            "hf_base": "https://hf-mirror.com",
+            "gh_proxy": "https://gh-proxy.com/",
+            "proxy": ""},                         # 留空则自动探测 7897/7890 等本地代理
     "tagger": {"model": "", "model2": "", "threshold": 0.35, "threshold2": None,
                "char_threshold": 0.85,
                "limit": 60, "auto": True, "pure": False,
@@ -444,6 +449,21 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/last":
             return self._json(LAST or {})
 
+        if path == "/api/env":
+            cfg = load_conf()
+            return self._json(env.snapshot(cfg))
+
+        if path == "/api/env/catalog":
+            cfg = load_conf()
+            return self._json({"items": env.catalog(cfg)})
+
+        if path == "/api/env/task":
+            tid = (q.get("id") or [""])[0]
+            t = env.task_status(tid)
+            if not t:
+                return self._json({"error": "任务不存在"}, 404)
+            return self._json(t)
+
         return self._json({"error": "not found"}, 404)
 
     # -------------------------------------------------- POST
@@ -579,6 +599,15 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/scan":
             cfg = load_conf()
             return self._json({"models": models.scan(cfg.get("model_roots") or [])})
+
+        if path == "/api/env/install":
+            body = self._body()
+            what = (body.get("what") or "").strip()
+            if not what:
+                return self._json({"error": "没说装什么"}, 400)
+            cfg = load_conf()
+            tid = env.start_install(cfg, what)
+            return self._json({"ok": True, "task": tid})
 
         return self._json({"error": "not found"}, 404)
 
