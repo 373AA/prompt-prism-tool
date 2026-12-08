@@ -29,7 +29,8 @@ echo [3/4] 打包（约 30 秒）...
 ".buildenv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --name "LuLu启动器" ^
   --contents-directory _launcher ^
   --collect-all onnxruntime --collect-all numpy --collect-all PIL ^
-  --hidden-import requests --collect-data certifi launcher.py || (echo 打包失败 & pause & exit /b 1)
+  --hidden-import requests --hidden-import tkinter.ttk --hidden-import tkinter.font ^
+  --hidden-import tkinter.filedialog --collect-data certifi entry.py || (echo 打包失败 & pause & exit /b 1)
 
 echo [4/4] 放到工作台目录...
 xcopy /E /I /Y "dist\LuLu启动器\_launcher" "_launcher" >nul

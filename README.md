@@ -68,7 +68,7 @@ HuggingFace 直连慢的话，域名换成 `hf-mirror.com` 一般能跑满带宽
 - 本地有未提交的改动时不会闷头覆盖，先问一次；改过的文件备份到 `backup\<时间戳>\` 再对齐远端
 - 更新完自动重启服务，窗口不用关
 
-exe 里带了 Python 运行时和 onnxruntime，目标机器不用另装 Python。`updater.py` 在磁盘上，更新时会被一起覆盖；`launcher.py` 是打 exe 时编译进去的，改了它得重新打包才生效。
+exe 里带了 Python 运行时和 onnxruntime，目标机器不用另装 Python。exe 本身只是个薄壳（`entry.py`），找到同目录的 `launcher.py` 就跑它——界面代码在磁盘上，和 `updater.py` 一样随更新覆盖，**改界面不用重新打包**。只有引导层 `entry.py` 变了才需要重打。
 
 exe 138 MB，不进仓库——clone 下来后双击 `打包exe.bat` 自己打一个，或者直接用下面的脚本方式。
 
@@ -376,6 +376,7 @@ prompt-prism-tool\
 - 页头显示版本号 `v1.1`
 - 新增 **`LuLu启动器.exe`**：一个窗口管启动、开页面、检查更新、拉更新、改端口；exe 自带 Python 运行时与 onnxruntime，目标机器不用装环境（源码见 `launcher.py` / `updater.py`）
 - 修复：打包成 exe 后启动会闪黑框——端口归属查询从 `netstat` 改成系统 API 直查（`iphlpapi`），其余子进程补 `CREATE_NO_WINDOW`，打开页面改走 ShellExecute
+- 启动器拆成两层：`entry.py`（打 exe 的引导层）+ `launcher.py`（界面，放磁盘上）。以后改界面不用重新打包，跟着更新走
 
 ### v1.0
 
