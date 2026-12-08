@@ -227,7 +227,8 @@ def pick(tags: list, image_bytes: bytes | None = None, char_min: float = 0.5,
            "confidence": round(best, 4),
            "candidates": [t["tag"] for t in chars[:3]],
            "available": c["enabled"],
-           "character": "", "work": "", "api_err": "", "api_ms": 0}
+           "character": "", "work": "", "api_err": "", "api_ms": 0,
+           "dict": ""}
     if best >= char_min:
         return out
     if not use_api:
@@ -238,12 +239,25 @@ def pick(tags: list, image_bytes: bytes | None = None, char_min: float = 0.5,
         return out
     g = ask(image_bytes, cfg)
     if g.get("ok"):
-        out.update({"from": "doubao", "tag": g["tag"],
+        tag, how = g["tag"], ""
+        # 豆包写的 tag 不一定和站上一致，拿 danbooru 词典收敛一次（精确/别名/作品后缀/前缀）
+        try:
+            from core import chardict
+            r = chardict.normalize(character=g.get("character") or "",
+                                   tag=tag, work=g.get("work") or "")
+            if r.get("tag"):
+                tag, how = r["tag"], r["how"]
+            else:
+                how = r.get("how") or ""
+        except Exception:  # noqa: BLE001  词典坏了不影响主链路
+            how = ""
+        out.update({"from": "doubao", "tag": tag,
                     "confidence": g.get("confidence") or 0.99,
-                    "candidates": [g["tag"]],
+                    "candidates": [tag],
                     "character": g.get("character") or "",
                     "work": g.get("work") or "",
-                    "api_ms": g.get("ms") or 0})
+                    "api_ms": g.get("ms") or 0,
+                    "dict": how})
     else:
         out["api_err"] = g.get("msg") or "豆包没给出角色"
     return out

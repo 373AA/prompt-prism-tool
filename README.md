@@ -114,6 +114,15 @@ HuggingFace 直连慢就把域名换 `hf-mirror.com`，一般能跑满带宽；M
 
 补进来的角色在「角色」卡片里标明来源（豆包补的 / 反推模型给的 / 没认出来）和置信度，不和本地结果混在一起。没配 key 也能用纯反推，只是角色这步跳过。
 
+**词典归一化**：大模型报出来的名字经常和站点写法不一致（`Saber` 该是 `saber_(fate)`、`Ganyu` 该是 `ganyu_(genshin_impact)`），直接写进提示词会变成空气标签。所以项目内置一份 danbooru 角色词典（`data/danbooru.csv`，40931 个 `category=4` 角色、5890 条带别名，3.4 MB），豆包给出结果后按四步收敛：
+
+1. **精确**：标签本身在词典里，直接用；
+2. **别名**：拿别名表反查（`saber` → `saber_(fate)`）；
+3. **角色_(作品)**：同名角色靠作品名消歧，作品名也认首字母缩写（`Sword Art Online` → `sao`，对上 `asuna_(sao)`）；
+4. **前缀**：取该名前缀下使用量最高的形态，优先无括号基础名，没有就取 `角色_(作品)`（门槛 1000 次，`Artoria Pendragon` → `artoria_pendragon_(fate)`）。
+
+四步都没命中就标「词典未收录」并保留豆包原词，不硬改。卡片上会显示走了哪一步（词典确认 / 按别名校正 / 按作品校正 / 按前缀取最高频），出问题时一眼能看出是豆包认错还是词典没收录。词典只在豆包那一步生效，本地 tagger 的结果不受影响。
+
 **Key 怎么配**：设置区「豆包角色识别」填一次，旁边有「试连」「清除」。值写到工作台目录之外的本地凭据文件（`~/.ark_key`，一行一个 key），不落 `config.json`，git 扫不到；也认环境变量 `ARK_API_KEY`，优先级最高。
 
 默认模型 `doubao-seed-2-1-lite-260915`（0.8 元/百万输入 tokens，各模型自带 50 万免费额度），地址 `https://ark.cn-beijing.volces.com/api/v3`，都能在界面改。
@@ -299,8 +308,10 @@ prompt-prism-tool\
 │   ├── models.py      扫描 gguf 并配对 mmproj
 │   ├── tagger.py      WD14 / Booru 反推（onnxruntime，脱离 ComfyUI）
 │   ├── charid.py      角色名判定：本地标签优先，兜底问豆包
+│   ├── chardict.py    角色词典归一化：精确 / 别名 / 角色_(作品) / 前缀四步
 │   ├── env.py         环境自检与下载任务
 │   └── prompt.py      按底模拼 system、按模式拼 user、拆输出
+├── data\danbooru.csv  角色词典（40931 个角色，3.4 MB，随包分发）
 ├── web\index.html     单页面板（无构建步骤）
 ├── rules\
 │   └── lulu-prompt-prism\   规则库：SKILL.md、references、dist、data
@@ -351,6 +362,7 @@ prompt-prism-tool\
 
 - 顶部新增第三条通道**「纯反推」**：不接大模型，只跑 tagger 出 booru 标签串，可单模型 / 串联 / 并发，独立阈值与结果面板
 - 角色兜底：本地 tagger 给不出角色时调火山方舟视觉模型，插到标签串最前，卡片标来源与置信度
+- 内置 danbooru 角色词典（`data/danbooru.csv`），豆包给的标签按「精确 → 别名 → 角色_(作品) → 前缀」四步归一化，卡片标出走了哪一步；没收录就保留原词并标「词典未收录」
 - **API 模式（Mode 1 / 2 / 3）也读角色名**：与纯反推共用判定，本地 `category==4` 优先，再问豆包；两边都给不出就把角色留空，提示词里禁止编造角色或作品标签
 - 豆包的地址 / Key / 模型名改成界面可填，带「保存 / 试连 / 清除」，Key 写本地凭据文件不进仓库
 - 修复：`…/api/v3` 结尾的接口地址不再被重复拼成 `/v1/chat/completions`（方舟直连从 404 变可用）

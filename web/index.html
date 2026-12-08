@@ -454,6 +454,10 @@ async function api(url, opt){
 }
 const esc = s => String(s==null?'':s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
+// 角色 tag 是否被 danbooru 词典校正过（core/chardict.py 的四步匹配）
+const DICT_NOTE = {exact:'词典确认', alias:'按别名校正', combo:'按作品校正',
+                   prefix:'按前缀取最高频', miss:'词典未收录'};
+
 /* ---------- 图片 ---------- */
 function compress(file){
   return new Promise((res, rej)=>{
@@ -856,7 +860,8 @@ function pdShow(r, wall){
     $('#pdCharSrc').textContent = `豆包补的 · ${c.api_ms||0} ms`;
     $('#pdCharBody').innerHTML =
       `<b>${esc(c.tag)}</b>　<span class="st2">${esc(c.character||'')}`
-      + (c.work ? ` / ${esc(c.work)}` : '') + `　置信 ${c.confidence}</span>`;
+      + (c.work ? ` / ${esc(c.work)}` : '') + `　置信 ${c.confidence}`
+      + (DICT_NOTE[c.dict] ? `　${DICT_NOTE[c.dict]}` : '') + `</span>`;
   }else if(c.from === 'local'){
     $('#pdCharSrc').textContent = '反推模型给的';
     $('#pdCharBody').innerHTML =
@@ -1162,7 +1167,8 @@ function render(r, p){
     if(ch.tag){
       pc.innerHTML = '角色 <b style="color:#5ec8a0">' + esc(ch.tag) + '</b>'
         + (srcName ? ' · ' + esc(srcName) : '')
-        + (ch.confidence ? ' · 置信 ' + Number(ch.confidence).toFixed(3) : '');
+        + (ch.confidence ? ' · 置信 ' + Number(ch.confidence).toFixed(3) : '')
+        + (DICT_NOTE[ch.dict] ? ' · ' + DICT_NOTE[ch.dict] : '');
     }else{
       pc.innerHTML = '角色 <b style="color:#8b93a1">未识别（留空）</b>'
         + (ch.api_err ? ' · ' + esc(ch.api_err) : '');
