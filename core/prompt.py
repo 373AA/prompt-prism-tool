@@ -232,9 +232,19 @@ def extract_swap(raw: str) -> str:
 
 
 # ---------------------------------------------------------------- 解析输出
-_SEC_HEAD = re.compile(
-    r"^\s*#{0,4}\s*\*{0,2}\s*([1-8])\s*[.、．)]\s*(.{0,40}?)\s*\*{0,2}\s*$")
+# 只认「行首编号」，标题和正文拆开处理：模型常把 1. 标题：正文 挤在同一行，
+# 早先要求整行 ≤40 字，长行直接被漏掉，短行又把正文当标题吞了。
+_SEC_HEAD = re.compile(r"^\s*#{0,4}\s*\*{0,2}\s*([1-8])\s*[.、．)]\s*(.*)$")
 _FENCE = re.compile(r"```[a-zA-Z]*\s*\n(.*?)```", re.S)
+
+
+def _split_head(rest: str) -> tuple[str, str]:
+    """'角色描述：画面中是……' → ('角色描述', '画面中是……')；没有冒号就整行当标题。"""
+    s = (rest or "").strip().strip("*").strip()
+    m = re.match(r"^(.{1,30}?)\s*[:：]\s*(.*)$", s)
+    if m:
+        return m.group(1).strip(" *"), m.group(2).strip()
+    return s[:40].strip(" *"), ""
 
 
 def _clip_prompt(s: str) -> str:
@@ -262,8 +272,9 @@ def extract(raw: str) -> dict:
             if cur:
                 cur["body"] = "\n".join(buf).strip()
                 sections.append(cur)
-            cur = {"n": int(m.group(1)), "title": m.group(2).strip(" :：*"), "body": ""}
-            buf = []
+            title, first = _split_head(m.group(2))
+            cur = {"n": int(m.group(1)), "title": title, "body": ""}
+            buf = [first] if first else []
         elif cur:
             buf.append(line)
     if cur:
