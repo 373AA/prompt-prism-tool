@@ -58,7 +58,22 @@ HuggingFace 直连慢的话，域名换成 `hf-mirror.com` 一般能跑满带宽
 
 ## 启动
 
-双击 `启动.bat`，或：
+### 启动器（推荐，不用装 Python）
+
+双击 `LuLu启动器.exe`。窗口一开就自动起服务并打开页面，左边绿点表示在跑。
+
+- **检查更新 / 立即更新**：拉 GitHub 上的最新提交。目录里是 git 仓库就走 `git pull --ff-only`，没有 git 就下分支 zip 覆盖
+- 覆盖只动代码：`config.json`、`models\`、`taggers\`、`bin\`、`logs\`、`runtime\` 一律跳过
+- 本地有未提交的改动时不会闷头覆盖，先问一次；改过的文件备份到 `backup\<时间戳>\` 再对齐远端
+- 更新完自动重启服务，窗口不用关
+
+exe 里带了 Python 运行时和 onnxruntime，目标机器不用另装 Python。`launcher.py` 和 `updater.py` 就是它的源码，更新时同样会被覆盖。
+
+exe 138 MB，不进仓库——clone 下来后双击 `打包exe.bat` 自己打一个，或者直接用下面的脚本方式。
+
+### 脚本 / 命令行
+
+本机已经有 Python 环境时，双击 `启动.bat`，或者：
 
 ```
 python server.py --port 8792 --no-browser
@@ -358,6 +373,7 @@ prompt-prism-tool\
 - 修复：豆包补的角色与本地标签重名时只提前、不新增，避免标签串出现两个同名项
 - 默认模型改为 `doubao-seed-2-1-lite-260915`，并提醒需先在方舟「开通管理」里开通模型
 - 页头显示版本号 `v1.1`
+- 新增 **`LuLu启动器.exe`**：一个窗口管启动、开页面、检查更新、拉更新；exe 自带 Python 运行时与 onnxruntime，目标机器不用装环境（源码见 `launcher.py` / `updater.py`）
 
 ### v1.0
 

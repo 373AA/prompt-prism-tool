@@ -19,11 +19,25 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+# 打 exe 用的干净构建环境
+.buildenv/
+
+# ============ 打包产物 ============
+build/
+dist/
+*.spec
+# 启动器本体，138 MB，用「打包exe.bat」自己生成，不进仓库
+LuLu启动器.exe
+_launcher/
+# 启动器更新时写的本地状态
+version.json
 
 # ============ 运行产物 ============
 runtime/
 logs/
 *.log
+# 更新前备份的本地改动
+backup/
 
 # ============ 编辑器 / 系统 ============
 .vscode/
