@@ -14,7 +14,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from core import charid, env, llm, models, prompt, tagger
+from core import charid, env, keeper, llm, models, prompt, tagger
 
 ROOT = Path(__file__).resolve().parent
 CONF_PATH = ROOT / "config.json"
@@ -246,6 +246,7 @@ def run_job(job_id: str, req: dict) -> None:
                 if picks:
                     names = " + ".join(tagger._short(m["name"]) for m in picks)
                     stage(f"反推补标签（{names}）")
+                    keeper.save(data_url_bytes(images[0]), "run")   # 反推用的图留一份
                     tr = tagger.infer_multi(picks, data_url_bytes(images[0]),
                                             None, tconf.get("char_threshold"),
                                             int(tconf.get("limit") or 60),
@@ -501,7 +502,9 @@ class Handler(SimpleHTTPRequestHandler):
 
         if path == "/api/env":
             cfg = load_conf()
-            return self._json(env.snapshot(cfg))
+            d = env.snapshot(cfg)
+            d["output"] = keeper.where()      # 反推原图的留档目录（今天）
+            return self._json(d)
 
         if path == "/api/env/catalog":
             cfg = load_conf()
@@ -573,6 +576,9 @@ class Handler(SimpleHTTPRequestHandler):
                             body.get("base_url") or "", body.get("model") or "")
             return self._json(r)
 
+        if path == "/api/output/reveal":
+            return self._json(keeper.reveal())
+
         if path == "/api/model":
             body = self._body()
             cfg = load_conf()
@@ -641,6 +647,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({"ok": False, "error": "没选中可用的反推模型"}, 400)
             cond = body.get("consensus_only")
             cond = bool(tconf.get("consensus_only")) if cond is None else bool(cond)
+            keeper.save(data_url_bytes(img), "tagger")   # 反推用的图留一份
             try:
                 def _f(v, d):
                     return float(v) if v not in (None, "") else d
@@ -696,6 +703,7 @@ class Handler(SimpleHTTPRequestHandler):
             use_api = body.get("char_api")
             use_api = True if use_api is None else bool(use_api)
             raw = data_url_bytes(img)
+            keeper.save(raw, "pure")   # 反推用的图留一份
             picks = [dict(p) for p in picks]
             picks[0]["threshold"] = th
             t0 = time.time()

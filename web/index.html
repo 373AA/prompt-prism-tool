@@ -172,6 +172,7 @@
       <span id="stApi"></span>
       <span><i class="dot" id="dSkill"></i><span id="stSkill">规则</span></span>
       <span id="stEnvWrap" style="cursor:pointer" title="点开环境自检"><i class="dot" id="dEnv"></i><span id="stEnv">环境</span></span>
+      <span id="stOut" style="cursor:pointer" title="打开反推原图的留档目录 output\日期\">输出</span>
     </div>
   </header>
 
@@ -1409,6 +1410,11 @@ async function boot(){
 
   // 环境自检：缺东西就把向导推到脸上，齐了就安静呆着
   $('#stEnvWrap').onclick = () => { $('#wiz').hidden = false; envLoad().catch(()=>{}); };
+  // 反推原图的留档目录（output\日期\），点开资源管理器
+  $('#stOut').onclick = async () => {
+    try{ const r = await api('/api/output/reveal', {method:'POST'}); toast(r.ok ? '已打开 ' + r.path : ('打不开：' + (r.msg||''))); }
+    catch(e){ toast('打不开留档目录'); }
+  };
   $('#wizSkip').onclick = () => { $('#wiz').hidden = true; };
   $('#wizGo').onclick = () => { $('#wiz').hidden = true; refreshState(); };
   try{

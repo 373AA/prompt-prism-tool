@@ -131,6 +131,8 @@ HuggingFace 直连慢就把域名换 `hf-mirror.com`，一般能跑满带宽；M
 
 主链路的 Mode 1 / 2 / 3 也读角色名，判定跟纯反推共用：本地 `category==4` 标签优先，低于阈值再问豆包；两边都给不出就把角色留空，结果区标「未识别（留空）」，提示词里明令禁止编造角色或作品标签。
 
+**原图留档**：每次反推用到的那张图会原样存一份到 `output\日期\`，文件名 `时分秒_来源.png`，来源是 `pure`（纯反推面板）/ `tagger`（面板试反推）/ `run`（主链路自动反推）。扩展名按文件头判断，`miku.png` 里其实是 JPEG 也会存成 `.jpg`。同一张图在一个进程里只存一次（内容哈希去重），所以「面板反推一次 + 再点开始反推」只留一份。页头右上角「输出」直接打开这个目录。`output\` 在 `.gitignore` 里，不进仓库也不进分发包，攒多了自己删。
+
 ## 前置反推（可选）
 
 **没有原始提示词/元数据时，先用判别式 tagger 出一版标准 booru 标签，再交给大模型。** 不依赖 ComfyUI，直接 `onnxruntime` 调权重。
@@ -309,9 +311,11 @@ prompt-prism-tool\
 │   ├── tagger.py      WD14 / Booru 反推（onnxruntime，脱离 ComfyUI）
 │   ├── charid.py      角色名判定：本地标签优先，兜底问豆包
 │   ├── chardict.py    角色词典归一化：精确 / 别名 / 角色_(作品) / 前缀四步
+│   ├── keeper.py      反推原图留档：output\日期\，按内容去重
 │   ├── env.py         环境自检与下载任务
 │   └── prompt.py      按底模拼 system、按模式拼 user、拆输出
 ├── data\danbooru.csv  角色词典（40931 个角色，3.4 MB，随包分发）
+├── output\            反推原图留档，按日期分文件夹（本机，不提交）
 ├── web\index.html     单页面板（无构建步骤）
 ├── rules\
 │   └── lulu-prompt-prism\   规则库：SKILL.md、references、dist、data
@@ -337,6 +341,7 @@ prompt-prism-tool\
 | POST | `/api/api/test` | 试连 API |
 | GET | `/api/charid/status` | 角色识别是否可用 |
 | POST | `/api/charid/key` · `/api/charid/test` | 保存豆包 key / 试连 |
+| POST | `/api/output/reveal` | 在资源管理器里打开反推原图留档目录 |
 
 ## 更新
 
@@ -363,6 +368,7 @@ prompt-prism-tool\
 - 顶部新增第三条通道**「纯反推」**：不接大模型，只跑 tagger 出 booru 标签串，可单模型 / 串联 / 并发，独立阈值与结果面板
 - 角色兜底：本地 tagger 给不出角色时调火山方舟视觉模型，插到标签串最前，卡片标来源与置信度
 - 内置 danbooru 角色词典（`data/danbooru.csv`），豆包给的标签按「精确 → 别名 → 角色_(作品) → 前缀」四步归一化，卡片标出走了哪一步；没收录就保留原词并标「词典未收录」
+- 反推原图自动留档到 `output\日期\`（按内容哈希去重），页头「输出」一键打开目录
 - **API 模式（Mode 1 / 2 / 3）也读角色名**：与纯反推共用判定，本地 `category==4` 优先，再问豆包；两边都给不出就把角色留空，提示词里禁止编造角色或作品标签
 - 豆包的地址 / Key / 模型名改成界面可填，带「保存 / 试连 / 清除」，Key 写本地凭据文件不进仓库
 - 修复：`…/api/v3` 结尾的接口地址不再被重复拼成 `/v1/chat/completions`（方舟直连从 404 变可用）

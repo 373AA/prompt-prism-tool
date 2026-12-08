@@ -38,6 +38,8 @@ version.json
 runtime/
 logs/
 *.log
+# 反推原图的留档（output\日期\），只在本机攒着
+output/
 # 更新前备份的本地改动
 backup/
 
