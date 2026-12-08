@@ -1,5 +1,7 @@
 # LuLu 棱镜工作台
 
+> **上游项目**：[Lulu Prompt Prism · 图片反推神器 / Image-to-Prompt](https://civitai.red/models/3075151/lulu-lulu-prompt-prism-image-to-prompt)（Civitai，作者 Lulu_Asuka）。本仓库是在它那套提示词规则的基础上做的 Web 工作台——把「手动贴模板 + 对话」变成三模式 × 四底模、带前置标签反推和本地 / API 双通道的可运行界面。规则原文在 `rules/lulu-prompt-prism/`，来源说明见[文末](#来源与致谢)。
+
 把一张（或一对）参考图，按 **lulu-prompt-prism** 那套规则反推成目标底模能吃的英文正向提示词。三个模式、四个底模，本地模型和云端 API 随便切。
 
 ![界面](docs/ui.png)
@@ -253,3 +255,18 @@ prompt-prism-tool\
 - 这套规则对"未成年/年龄不明"有硬约束，`heretic` 去审查微调版不一定守得住，出图前检查。
 - `pixai-tagger-v0.9` 阈值只有 0.30，容易同时吐出 `white_hair` / `grey_hair` / `blonde` 这种互相矛盾的项。双模型 + 只喂共识能挡住大部分（矛盾项通常落不到两个模型共识里），剩下的靠 9B 复核，别直接拿去出图。
 - 反推只吃图 1。Mode 3 不做反推。
+
+## 来源与致谢
+
+本工作台的提示词体系——`rules/lulu-prompt-prism/` 下的八段规范、四个底模各自的写法、Mode 1 / 2 / 3 的分工、IllustriousXL 的标签表与查表降级——来自 **Lulu Prompt Prism**：
+
+- **Civitai 模型页**：<https://civitai.red/models/3075151/lulu-lulu-prompt-prism-image-to-prompt>
+- **作者**：Lulu_Asuka
+
+上游项目是一套写给大模型读的规则包：把图和模板贴进对话，就能出中文解析 + 英文提示词。本仓库在它基础上做了三件事——把规则固化成能直接跑的 HTTP 服务；把「贴模板」那一段换成结构化链路（标签反推 → 四轮视觉复核 → 八段输出 → 一键复制）；补了本地 llama-server 的自动起停、gguf 扫描与 mmproj 配对。
+
+只想用提示词、不想装环境的，直接用上游那个模型页就够了，和这个仓库并不冲突。要是这里的链路跑到你满意，顺手回去给原项目点个赞。
+
+## 许可
+
+MIT，署名沿用上游：Copyright (c) 2026 Lulu_Asuka。见 [LICENSE](LICENSE) 与 [rules/lulu-prompt-prism/LICENSE](rules/lulu-prompt-prism/LICENSE)。
