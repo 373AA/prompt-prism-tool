@@ -96,7 +96,11 @@ UI 上在原词框上方是一整块：模型下拉、阈值、反推按钮，�
 
 Key 在「模型与接口设置 → 豆包角色识别」里填一次就行，旁边有「试连」和「清除 key」。填的值写到工作台目录之外的本地凭据文件（`E:\doubaozhuangyong\.secrets\ark.txt`），不落 `config.json`，git 扫不到；也认环境变量 `ARK_API_KEY`，优先级最高。
 
-模型默认 `doubao-seed-1-6-vision-250815`，接口地址 `https://ark.cn-beijing.volces.com/api/v3`，两个都能在界面上改。没配 key 也能用「纯反推」，只是角色那一步跳过。
+模型默认 `doubao-seed-2-1-lite-260915`（能看图的便宜档，0.8 元/百万输入 tokens，每个模型自带 50 万免费额度），接口地址 `https://ark.cn-beijing.volces.com/api/v3`，两个都能在界面上改。
+
+**注意**：光有 Key 还调不通，得先在火山方舟控制台「开通管理」里把要用的模型开通（不开通报 `has not activated the model`）。同一个地址和模型也能填到上面「API 地址 / API 模型名」那组，让主链路直接走豆包；那组的 Key 存在 `config.json`，而 `config.json` 本身在 `.gitignore` 里，不会上传。
+
+没配 key 也能用「纯反推」，只是角色那一步跳过。
 
 补进来的角色标签在「角色」卡片里标明来源（豆包补的 / 反推模型给的 / 没认出来）和置信度，不会和本地结果混在一起。
 
