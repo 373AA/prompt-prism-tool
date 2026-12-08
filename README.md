@@ -70,7 +70,7 @@ HuggingFace 直连慢的话，域名换成 `hf-mirror.com` 一般能跑满带宽
 
 exe 里带了 Python 运行时和 onnxruntime，目标机器不用另装 Python。exe 本身只是个薄壳（`entry.py`），找到同目录的 `launcher.py` 就跑它——界面代码在磁盘上，和 `updater.py` 一样随更新覆盖，**改界面不用重新打包**。只有引导层 `entry.py` 变了才需要重打。
 
-exe 138 MB，不进仓库——clone 下来后双击 `打包exe.bat` 自己打一个，或者直接用下面的脚本方式。
+不想自己打 exe 的话，直接下 [Releases](https://github.com/373AA/prompt-prism-tool/releases/latest) 里的 `LuLu-Prism-Launcher-v1.1.zip`（55 MB，含 exe、运行时和源码，解压双击即用）。exe 与 `_launcher\` 共 138 MB，不进仓库；要自己打就双击 `打包exe.bat`。
 
 ### 脚本 / 命令行
 
@@ -377,6 +377,7 @@ prompt-prism-tool\
 - 新增 **`LuLu启动器.exe`**：一个窗口管启动、开页面、检查更新、拉更新、改端口；exe 自带 Python 运行时与 onnxruntime，目标机器不用装环境（源码见 `launcher.py` / `updater.py`）
 - 修复：打包成 exe 后启动会闪黑框——端口归属查询从 `netstat` 改成系统 API 直查（`iphlpapi`），其余子进程补 `CREATE_NO_WINDOW`，打开页面改走 ShellExecute
 - 启动器拆成两层：`entry.py`（打 exe 的引导层）+ `launcher.py`（界面，放磁盘上）。以后改界面不用重新打包，跟着更新走
+- 打包好的启动器挂在 [Release](https://github.com/373AA/prompt-prism-tool/releases/tag/v1.1)：`LuLu-Prism-Launcher-v1.1.zip`，55 MB，解压即用
 
 ### v1.0
 
