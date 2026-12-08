@@ -82,6 +82,21 @@ UI 上在原词框上方是一整块：模型下拉、阈值、反推按钮，�
 |---|---|---|---|---|
 | `wd-eva02-large-tagger-v3` | WD14-Tagger | NHWC、RGB→BGR、白底、**不除 255** | gen 0.35 / char 0.85 | 2.9 s / 46 标签 |
 | `pixai-tagger-v0.9` | Booru-Tagger | NCHW、灰底 128、`/255` + `(x-0.5)/0.5`、取第 3 个输出 | gen 0.30 / char 0.85 | 3.1 s / 53 标签 |
+| `pixai-tagger-v1.0-448` | 自备（见下） | NCHW、黑底 0、BILINEAR、`(x-0.5)/0.5`、单输出 logits 走 sigmoid | gen 0.35 / char 0.27 | 3.6 s / 32 标签 |
+
+**pixai v1.0** 是 2025 年 9 月放出来的新版，30877 个标签（v0.9 是 13461），把版权/IP、画风、meta 单独分了段，同一张图对服装版型、镜头角度的召回明显更细，还会自己纠正 v0.9 的错标（那张白发图 v1.0 给 `white_hair`，v0.9 给的是 `blonde_hair`）。它和 v0.9 判若两模型，所以代码按「输出数量」分流：只有一个输出就走 v1.0 分支（黑底 + sigmoid）。
+
+权重不在 ComfyUI 插件里，要自己下，`taggers\` 下放三个文件：
+
+```
+taggers\pixai-tagger-v1.0-448.onnx        388 KB    ← fp32.onnx 改名
+taggers\fp32.onnx.data                    1846 MB   ← 必须保持这个文件名
+taggers\pixai-tagger-v1.0-448.csv         0.9 MB    ← 从 config.json 转的标签表
+```
+
+来源是 [HentaiSL/pixai-tagger-v1.0-onnx-1008-672-336-ft](https://huggingface.co/HentaiSL/pixai-tagger-v1.0-onnx-1008-672-336-ft) 的 `448-ft/onnx/`。**`.data` 千万别跟着 onnx 改名**——ONNX 内部记的外部权重路径写死是 `fp32.onnx.data`，改名就加载失败。csv 也不用自己造：只放 `fp32.onnx` + `config.json`（`448-ft/onnx/` 里的那个），启动时会按 `tags` / `tags_split` 现生成一份。
+
+官方阈值给的是 gen 0.17，实测太松（80 条打满、一堆 0.2 分的噪音），0.35 是这条曲线的拐点，跟 WD14 一致，方便双模型对齐。
 
 代码里也留了 `camie`（ImageNet 归一化、取第 2 个输出）和 `cl-tagger v1/v2`（SigLIP2 直缩 384）的分支，把对应权重和 metadata 放进这两个 `models\` 目录就会自动出现在下拉里。
 

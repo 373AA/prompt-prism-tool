@@ -4,12 +4,14 @@
 预处理按各插件源码复刻：
   wd    : NHWC、RGB→BGR、白底、不归一化
   pixai : NCHW、RGB、灰底(128)、/255 + (x-0.5)/0.5、取第 3 个输出
+          v1.0 改黑底(0) + BILINEAR，只有一个输出且是 logits（要 sigmoid）
   camie : NCHW、RGB、米色底、ImageNet 归一化、取第 2 个输出再 sigmoid
 """
 from __future__ import annotations
 
 import csv
 import io
+import json
 import time
 from pathlib import Path
 
@@ -40,6 +42,7 @@ KIND_PREFIX = {"pixai": "booru", "camie": "booru", "cl1": "booru", "cl2": "booru
 # 各模型的推荐阈值（取自两个插件的 models.json / 默认值）
 PRESET = {
     "pixai-tagger-v0.9": (0.30, 0.85),
+    "pixai-tagger-v1.0": (0.35, 0.27),
     "camie-tagger-v2": (0.492, 0.492),
     "cl-tagger-v1": (0.55, 0.60),
     "cl-tagger-v2": (0.55, 0.55),
@@ -70,6 +73,46 @@ def preset_of(name: str) -> tuple[float, float]:
     return DEFAULT_TH
 
 
+_CAT_FROM_SPLIT = {"general": 0, "copyright": 0, "character": 4,
+                   "style": 3, "meta": 3, "rating": 3}
+
+
+def _csv_from_config(cfg_path: Path, out_path: Path) -> Path | None:
+    """pixai v1.0 这类包只带 config.json（tags + tags_split），没现成 csv，
+    就在旁边生成一份同格式的；顺序必须与 tags 一致，probs 是按这个顺序排的。"""
+    if not cfg_path.is_file():
+        return None
+    try:
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        tags, split = cfg["tags"], cfg["tags_split"]
+    except Exception:
+        return None
+    cats: list[int] = []
+    for n, c in split:
+        cats.extend([_CAT_FROM_SPLIT.get(n, 3)] * int(c))
+    if len(cats) != len(tags):
+        return None
+    try:
+        with open(out_path, "w", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["id", "tag_id", "name", "category", "count", "ips"])
+            for i, (t, c) in enumerate(zip(tags, cats)):
+                w.writerow([i, "", t, c, "", "[]"])
+    except OSError:
+        return None
+    return out_path
+
+
+def _size_mb(onnx: Path) -> int:
+    """外置权重的图（fp32.onnx + fp32.onnx.data）主文件只有几百 KB，把数据文件算进去。"""
+    sz = onnx.stat().st_size
+    if sz < 10 * 2 ** 20:
+        datas = list(onnx.parent.glob("*.onnx.data"))
+        if len(datas) == 1:
+            sz += datas[0].stat().st_size
+    return round(sz / 2 ** 20)
+
+
 def scan(sources: list[dict] | None = None) -> list[dict]:
     """每个源只扫一层，避免子目录里的同一份模型被列两遍。"""
     out: list[dict] = []
@@ -82,6 +125,8 @@ def scan(sources: list[dict] | None = None) -> list[dict]:
             name = onnx.stem
             csv_path = d / f"{name}.csv"
             if not csv_path.exists():
+                csv_path = _csv_from_config(d / "config.json", csv_path)
+            if not csv_path or not csv_path.exists():
                 continue
             key = f"{name}|{onnx.stat().st_size}"
             if key in seen:
@@ -98,7 +143,7 @@ def scan(sources: list[dict] | None = None) -> list[dict]:
                 "onnx": str(onnx),
                 "csv": str(csv_path),
                 "kind": kind,
-                "size_mb": round(onnx.stat().st_size / 2**20),
+                "size_mb": _size_mb(onnx),
                 "threshold": th,
                 "char_threshold": cth,
             })
@@ -160,11 +205,12 @@ def _prep_wd(img: Image.Image, h: int):
 
 
 def _prep_pad_norm(img: Image.Image, height: int, width: int,
-                   pad=(128, 128, 128), mean=(0.5, 0.5, 0.5), std=(0.5, 0.5, 0.5)):
+                   pad=(128, 128, 128), mean=(0.5, 0.5, 0.5), std=(0.5, 0.5, 0.5),
+                   resample=Image.LANCZOS):
     ratio = height / max(img.size)
     nw = max(1, int(img.size[0] * ratio))
     nh = max(1, int(img.size[1] * ratio))
-    img = img.resize((nw, nh), Image.LANCZOS)
+    img = img.resize((nw, nh), resample)
     sq = Image.new("RGB", (height, height), pad)
     sq.paste(img, ((height - nw) // 2, (height - nh) // 2))
     a = np.asarray(sq, dtype=np.float32) / 255.0
@@ -188,8 +234,16 @@ def infer(model: dict, image_bytes: bytes, threshold: float | None = None,
     elif kind == "pixai":
         _, c, hh, ww = shape
         h = int(hh) if isinstance(hh, int) else 448
-        feed = {inp.name: _prep_pad_norm(img, h, h)}
-        outs = [sess.get_outputs()[2].name]
+        # v0.9 是三个输出、取第 3 个、输出已是概率；v1.0 只有一个输出且是 logits，
+        # 预处理也从灰底 128 换成黑底 0 + BILINEAR（跟着上游 tagger_ort.py）
+        v1 = len(sess.get_outputs()) == 1
+        if v1:
+            feed = {inp.name: _prep_pad_norm(img, h, h, pad=(0, 0, 0),
+                                             resample=Image.BILINEAR)}
+            outs = [sess.get_outputs()[0].name]
+        else:
+            feed = {inp.name: _prep_pad_norm(img, h, h)}
+            outs = [sess.get_outputs()[2].name]
     elif kind == "camie":
         _, c, hh, ww = shape
         h = int(hh) if isinstance(hh, int) else 512
@@ -210,6 +264,8 @@ def infer(model: dict, image_bytes: bytes, threshold: float | None = None,
         probs = 1.0 / (1.0 + np.exp(-logits))
     elif kind in ("cl1", "cl2"):
         probs = 1.0 / (1.0 + np.exp(-res[0]))
+    elif kind == "pixai" and len(sess.get_outputs()) == 1:
+        probs = 1.0 / (1.0 + np.exp(-res[0].astype(np.float32)))
     else:
         probs = res[0]
     probs = np.asarray(probs).reshape(-1)

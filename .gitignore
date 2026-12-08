@@ -6,6 +6,7 @@ config.local.json
 # 体积太大，按 README 里的「下载清单」自己拿
 *.gguf
 *.onnx
+*.onnx.data
 *.onnx_data
 *.safetensors
 models/
