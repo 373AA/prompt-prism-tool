@@ -341,7 +341,7 @@ def run_job(job_id: str, req: dict) -> None:
 
 # ---------------------------------------------------------------- HTTP
 class Handler(SimpleHTTPRequestHandler):
-    server_version = "PromptPrism/1.0"
+    server_version = "PromptPrism/1.1"
 
     def log_message(self, fmt, *args):
         pass

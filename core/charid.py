@@ -159,7 +159,7 @@ def ask(image_bytes: bytes, cfg: dict | None = None, timeout: int = 45) -> dict:
         data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json",
                  "Authorization": "Bearer " + c["key"],
-                 "User-Agent": "lulu-prism/1.0",
+                 "User-Agent": "lulu-prism/1.1",
                  "Accept": "application/json"},
         method="POST")
     t0 = time.time()
@@ -249,7 +249,7 @@ def ping(cfg: dict | None = None, key: str = "", base: str = "", model: str = ""
     req = urllib.request.Request(
         b + "/chat/completions", data=json.dumps(body).encode(), method="POST",
         headers={"Content-Type": "application/json", "Authorization": "Bearer " + k,
-                 "User-Agent": "lulu-prism/1.0", "Accept": "application/json"})
+                 "User-Agent": "lulu-prism/1.1", "Accept": "application/json"})
     op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     t0 = time.time()
     try:
