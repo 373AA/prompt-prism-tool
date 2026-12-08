@@ -991,6 +991,9 @@ function envPaint(){
       .forEach(b => b.onclick = () => envInstall(b.dataset.what, b));
 
   $('#wizGo').disabled = !s.ready;
+  $('#wizGo').textContent = s.ready
+      ? '进入工作台'
+      : `还差 ${rows.filter(r => r.cls !== 'ok').length} 项`;
   $('#wizSub').textContent = s.ready
       ? '运行环境齐了，直接开工。'
       : '缺的东西点右边按钮补，装完不用重启服务。API 通道只要填了接口地址也能直接用。';
