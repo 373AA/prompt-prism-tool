@@ -94,6 +94,13 @@
   .tgline button{padding:7px 12px;font-size:12px;white-space:nowrap;flex:none}
   .tgline select:disabled{opacity:.45;cursor:not-allowed}
   .tglb{font-size:11.5px;color:var(--muted);flex:none}
+  .purerow{display:flex;align-items:center;gap:9px;margin:0 0 10px;flex-wrap:wrap}
+  .tgl{border:1px solid var(--line);background:transparent;color:var(--muted);border-radius:16px;
+    padding:4px 13px;font-size:12px;cursor:pointer;transition:.15s;font-family:inherit}
+  .tgl:hover{border-color:var(--accent2);color:var(--fg)}
+  .tgl[data-on="1"]{background:rgba(94,200,160,.15);border-color:var(--accent);color:var(--accent);font-weight:600}
+  .purehint{font-size:11.5px;color:var(--muted)}
+  #tgBody.off{opacity:.3;pointer-events:none}
   .tagwrap{display:flex;flex-wrap:wrap;justify-content:flex-start;text-align:left;gap:5px;margin-top:7px;max-height:118px;overflow:auto}
   .tagwrap span{font-size:11px;padding:2px 7px;border-radius:5px;background:#101a16;
     border:1px solid #24413a;color:#8fd6bb;white-space:nowrap}
@@ -150,7 +157,13 @@
         </div>
       </div>
 
+      <div class="purerow">
+        <button class="tgl" id="btnPure" data-on="0" title="不做标签反推，图直接交给视觉模型">仅用大模型</button>
+        <span class="purehint" id="pureHint">反推 → 大模型</span>
+      </div>
+
       <div id="wrapTagger">
+        <div id="tgBody">
         <label class="lb">标签反推模型（无原词时先出一版 booru 标签）</label>
         <div class="tgline">
           <select id="selTagger"></select>
@@ -176,6 +189,7 @@
         <div class="tagwrap" id="tagwrap" hidden></div>
         <div class="tghd" id="drophd" hidden></div>
         <div class="tagwrap dr" id="dropwrap" hidden></div>
+        </div>
       </div>
 
       <div id="wrapMeta">
@@ -291,7 +305,7 @@
 const $ = s => document.querySelector(s);
 const state = { mode:'mode2', target:'anima', backend:'local', images:[null,null],
                 job:null, timer:null, models:[], cfg:null,
-                tagger:null, metaFromTagger:false, taggerMode:'single' };
+                tagger:null, metaFromTagger:false, taggerMode:'single', pure:false };
 
 function toast(msg){
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
@@ -366,12 +380,16 @@ function setMode(m){
   state.mode = m;
   $('#segMode').querySelectorAll('button').forEach(b=>b.classList.toggle('on', b.dataset.m===m));
   const two = m==='mode3';
+  const pure = !!state.pure;
   $('#drop1').hidden = !two;
   $('#slots').classList.toggle('two', two);
-  $('#lbMeta').textContent = two ? '上一轮完整英文提示词（必填）' : '原始提示词 / 生成元数据（可空）';
+  $('#lbMeta').textContent = two ? '上一轮完整英文提示词（必填）'
+    : (pure ? '原始提示词 / 生成元数据（纯大模型档可留空）' : '原始提示词 / 生成元数据（可空）');
   $('#meta').placeholder = two
     ? '把上一轮已经跑出来的完整英文提示词粘进来，才能算出增量改动。'
-    : '粘贴 WebUI / Forge 的 PNG Info、Civitai 的 Prompt 块、ComfyUI JSON 或 NovelAI 元数据；留空则先走上面反推，再交给大模型。';
+    : (pure
+        ? '纯大模型档：图直接交给视觉模型，这里留空即可。要带原词请切到 Mode 1 填进来。'
+        : '粘贴 WebUI / Forge 的 PNG Info、Civitai 的 Prompt 块、ComfyUI JSON 或 NovelAI 元数据；留空则先走上面反推，再交给大模型。');
   $('#run').textContent = two ? '生成差异修正' : '开始反推';
 }
 $('#segMode').addEventListener('click', e=>{
@@ -462,6 +480,25 @@ $('#tgTh2').addEventListener('change', ()=>{
 $('#tgAuto').addEventListener('change', ()=>{
   api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({tagger:{auto: $('#tgAuto').checked}})}).catch(()=>{});
+});
+/* ---------- 仅用大模型 ---------- */
+function syncPureUI(){
+  const on = !!state.pure;
+  const b = $('#btnPure');
+  b.dataset.on = on ? '1' : '0';
+  b.textContent = on ? '仅用大模型 ✓' : '仅用大模型';
+  $('#tgBody').classList.toggle('off', on);
+  $('#pureHint').innerHTML = on
+    ? '<b>跳过标签反推</b>，图直接交给视觉模型'
+    : '反推 → 大模型（两步）';
+}
+$('#btnPure').addEventListener('click', ()=>{
+  state.pure = !state.pure;
+  syncPureUI();
+  setMode(state.mode);
+  api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({tagger:{pure: state.pure}})}).catch(()=>{});
+  toast(state.pure ? '仅用大模型：跳过标签反推' : '恢复两步：先反推再交给大模型');
 });
 function applyTaggerHint(){
   const n = (state.cfg?.taggers || []).length;
@@ -683,6 +720,7 @@ async function run(){
     mode: state.mode, target: state.target, backend: state.backend, keep: $('#keep').checked,
     images: imgs, meta: $('#meta').value, prev_en: $('#meta').value,
     meta_source: state.metaFromTagger ? 'tagger' : 'raw',
+    pure: state.pure,
     anchor: {
       trigger: $('#aTrigger').value, character: $('#aChar').value,
       outfit_trigger: $('#aOutTrig').value, outfit: $('#aOutfit').value,
@@ -740,13 +778,15 @@ function render(r, p){
   const kind = (state.cfg?.targets||[]).find(t=>t.id===r.target)?.kind;
   $('#promptTitle').textContent = (r.target_label||'') + (kind==='prose' ? ' 提示词' : ' 标签串');
   $('#promptMeta').textContent = (r.model ? '· '+r.model : '')
-    + (r.tagger
-        ? ` · 前置反推 ${r.tagger.count} 个标签`
-          + (r.tagger.consensus != null ? `（${r.tagger.consensus} 共识）` : '')
-          + (r.tagger.run_mode && r.tagger.run_mode !== 'single'
-              ? ` · ${r.tagger.run_mode === 'serial' ? '串联' : '并发'}` : '')
-          + (r.tagger.dropped ? ` · 只喂共识，丢弃 ${r.tagger.dropped} 条` : '')
-        : '');
+    + (r.pure
+        ? ' · 纯大模型（无前置反推）'
+        : (r.tagger
+            ? ` · 前置反推 ${r.tagger.count} 个标签`
+              + (r.tagger.consensus != null ? `（${r.tagger.consensus} 共识）` : '')
+              + (r.tagger.run_mode && r.tagger.run_mode !== 'single'
+                  ? ` · ${r.tagger.run_mode === 'serial' ? '串联' : '并发'}` : '')
+              + (r.tagger.dropped ? ` · 只喂共识，丢弃 ${r.tagger.dropped} 条` : '')
+            : ''));
   $('#promptTxt').textContent = r.prompt || '（没提取到，点下面原始输出看）';
   $('#secs').innerHTML = (r.sections||[]).map(s=>
     `<div class="sec"><b>${s.n}. ${esc(s.title||'')}</b>${esc(s.body||'').replace(/\n/g,'<br>')}</div>`
@@ -807,6 +847,9 @@ async function refreshState(){
     $('#tgTh').value = s.tagger?.threshold ?? 0.35;
     $('#tgAuto').checked = s.tagger?.auto !== false;
     $('#tgCons').checked = !!s.tagger?.consensus_only;
+    state.pure = !!s.tagger?.pure;
+    syncPureUI();
+    setMode(state.mode);
     state.taggerMode = s.tagger?.mode || 'single';
     applyTaggerHint();
     $('#apiUrl').value = s.api.base_url || '';

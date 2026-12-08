@@ -46,7 +46,7 @@ DEFAULT_CONF = {
     "auto_unload": True,
     "tagger": {"model": "", "model2": "", "threshold": 0.35, "threshold2": None,
                "char_threshold": 0.85,
-               "limit": 60, "auto": True,
+               "limit": 60, "auto": True, "pure": False,
                "mode": "serial", "consensus_only": True},
 }
 
@@ -212,8 +212,12 @@ def run_job(job_id: str, req: dict) -> None:
         tconf = cfg.get("tagger") or {}
         used_tagger = None
         meta_src = "tagger" if req.get("meta_source") == "tagger" else "raw"
+        pure = bool(tconf.get("pure"))
+        if pure:
+            job["log"].append("纯大模型：跳过标签反推，图直接进视觉模型")
         # 没有原始提示词/元数据时，先用反推模型给一版 booru 标签当候选参考
-        if not meta_text and images and mode != "mode3" and tconf.get("auto", True):
+        if (not meta_text and images and mode != "mode3"
+                and tconf.get("auto", True) and not pure):
             try:
                 picks = taggers_for(cfg)
                 if picks:
@@ -303,6 +307,7 @@ def run_job(job_id: str, req: dict) -> None:
                       else (cfg.get("api") or {}).get("model")),
             "mode": mode,
             "tagger": used_tagger,
+            "pure": pure,
             "meta_used": meta_text,
         })
         if not res["prompt"]:
@@ -415,6 +420,7 @@ class Handler(SimpleHTTPRequestHandler):
                     "char_threshold": tg.get("char_threshold", 0.85),
                     "limit": tg.get("limit", 60),
                     "auto": tg.get("auto", True),
+                    "pure": bool(tg.get("pure")),
                     "mode": tg.get("mode", "single"),
                     "consensus_only": tg.get("consensus_only", False),
                 },
