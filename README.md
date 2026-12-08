@@ -213,6 +213,18 @@ taggers\pixai-tagger-v1.0-448.csv         0.9 MB    ← 从 config.json 转的�
 | **Mode 1 带原词** | 一张原图 + 原始提示词或生成元数据 | 跨模转换。能吃 WebUI/Forge 的 PNG Info、Civitai 的 Prompt 块、ComfyUI JSON、NovelAI 元数据，自动剥掉质量词、Steps、LoRA 哈希 |
 | **Mode 3 Diff** | 图 1 原图 + 图 2 成品 + 上一轮完整英文 | 图出来差口气时局部改词，只动该动的槽位 |
 
+三个模式在界面上就是顶部那排按钮，切过去左侧面板会跟着变（下面三张是同一套界面在三个模式下的样子）：
+
+**Mode 2 纯图** —— 只有一个图槽，见页首那张主图。
+
+![Mode 1 带原词](docs/mode1.png)
+
+**Mode 1 带原词** —— 图槽下面多出原词框，直接粘 WebUI/Forge 的 PNG Info（含 `Steps / Sampler / CFG / Seed / Model / LoRA`），运行前会自动把步子、采样器、LoRA 哈希这些跟画面无关的字段剥掉。
+
+![Mode 3 Diff](docs/mode3.png)
+
+**Mode 3 Diff** —— 两个图槽（原图 + 成品），原词框换成「上一轮完整英文提示词」，按钮变成「生成差异修正」。
+
 ## 四个底模
 
 顶部点一下就换，切换只影响 system 里加载哪份规范，不用重启：
@@ -240,6 +252,10 @@ taggers\pixai-tagger-v1.0-448.csv         0.9 MB    ← 从 config.json 转的�
 **API**
 
 任意 OpenAI 兼容接口都行：官方、DeepSeek、通义、豆包、各种中转站。填三项：`base_url`、`key`、模型名。支持 `data:image/...` 视觉输入，点「试连」会发一条最小请求验证通不通。
+
+![API 通道与接口设置](docs/api.png)
+
+设置区打开就是上面这样：本地模型那组（扫描到的 gguf、mmproj、启动/卸载/重扫）和 API 那组（地址、Key、模型名、保存/试连）挨在一起，下面再接「豆包角色识别」那三项。截图里 Key 只显示「已保存（留空不改）」，不会回显明文。
 
 > 这台机器直连 `api.openai.com` 会超时，用中转站或国内服务商的兼容端点更省事。
 
