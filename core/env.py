@@ -287,7 +287,8 @@ def _pip_install(tid: str, pkgs: list[str], index: str = ""):
     _upd(tid, stage="pip install")
     _log(tid, " ".join(cmd))
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         text=True, encoding="utf-8", errors="replace")
+                         text=True, encoding="utf-8", errors="replace",
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     for line in p.stdout:
         line = line.strip()
         if line:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -11,15 +12,62 @@ from pathlib import Path
 
 import requests
 
+# 打包成 windowed exe 后没有控制台，外部命令一不小心就弹黑框
+_NO_WIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _pids_via_iphlpapi(port: int) -> list[int]:
+    """直接问系统要端口归属，不起 netstat 进程，也就不会闪黑框。"""
+    import ctypes
+    from ctypes import wintypes
+
+    AF_INET = 2
+    TCP_TABLE_OWNER_PID_LISTENER = 3
+    MIB_TCP_STATE_LISTEN = 2
+
+    class MIB_TCPROW_OWNER_PID(ctypes.Structure):
+        _fields_ = [("dwState", wintypes.DWORD), ("dwLocalAddr", wintypes.DWORD),
+                    ("dwLocalPort", wintypes.DWORD), ("dwRemoteAddr", wintypes.DWORD),
+                    ("dwRemotePort", wintypes.DWORD), ("dwOwningPid", wintypes.DWORD)]
+
+    iphlpapi = ctypes.windll.iphlpapi
+    size = wintypes.DWORD(0)
+    iphlpapi.GetExtendedTcpTable(None, ctypes.byref(size), False, AF_INET,
+                                 TCP_TABLE_OWNER_PID_LISTENER, 0)
+    if size.value <= 0:
+        return []
+    buf = ctypes.create_string_buffer(size.value)
+    rc = iphlpapi.GetExtendedTcpTable(buf, ctypes.byref(size), False, AF_INET,
+                                      TCP_TABLE_OWNER_PID_LISTENER, 0)
+    if rc != 0:
+        raise OSError(rc)
+
+    count = ctypes.cast(buf, ctypes.POINTER(wintypes.DWORD)).contents.value
+    rows = ctypes.cast(ctypes.byref(buf, ctypes.sizeof(wintypes.DWORD)),
+                       ctypes.POINTER(MIB_TCPROW_OWNER_PID))
+    pids = set()
+    for i in range(count):
+        row = rows[i]
+        if row.dwState != MIB_TCP_STATE_LISTEN:
+            continue
+        local_port = socket.ntohs(row.dwLocalPort & 0xFFFF)
+        if local_port == port:
+            pids.add(int(row.dwOwningPid))
+    return sorted(pids)
+
 
 # ---------------------------------------------------------------- 进程工具
 def _pids_on_port(port: int) -> list[int]:
     if sys.platform != "win32":
         return []
     try:
+        return _pids_via_iphlpapi(port)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
         out = subprocess.run(
             ["netstat", "-ano", "-p", "TCP"],
-            capture_output=True, timeout=8,
+            capture_output=True, timeout=8, creationflags=_NO_WIN,
         ).stdout.decode("gbk", "ignore")
     except Exception:  # noqa: BLE001
         return []
@@ -37,7 +85,7 @@ def _pids_on_port(port: int) -> list[int]:
 def _kill(pid: int) -> None:
     try:
         subprocess.run(["taskkill", "/F", "/PID", str(pid)],
-                       capture_output=True, timeout=8)
+                       capture_output=True, timeout=8, creationflags=_NO_WIN)
     except Exception:  # noqa: BLE001
         pass
 

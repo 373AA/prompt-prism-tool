@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -388,14 +389,22 @@ class Launcher(tk.Tk):
             return False
 
     def open_page(self):
-        if self.url:
-            webbrowser.open(self.url)
-        else:
+        if not self.url:
             self.log("还没启动服务", "warn")
+            return
+        # Windows 上走 ShellExecute，不要经过 webbrowser 内部的 cmd /c start（会闪黑框）
+        try:
+            if os.name == "nt":
+                os.startfile(self.url)
+                return
+        except Exception:
+            pass
+        webbrowser.open(self.url)
 
     def open_dir(self):
         try:
-            subprocess.Popen(["explorer", str(APP)])
+            subprocess.Popen(["explorer", str(APP)],
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except Exception:
             pass
 

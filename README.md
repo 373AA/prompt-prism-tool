@@ -375,6 +375,7 @@ prompt-prism-tool\
 - 默认模型改为 `doubao-seed-2-1-lite-260915`，并提醒需先在方舟「开通管理」里开通模型
 - 页头显示版本号 `v1.1`
 - 新增 **`LuLu启动器.exe`**：一个窗口管启动、开页面、检查更新、拉更新、改端口；exe 自带 Python 运行时与 onnxruntime，目标机器不用装环境（源码见 `launcher.py` / `updater.py`）
+- 修复：打包成 exe 后启动会闪黑框——端口归属查询从 `netstat` 改成系统 API 直查（`iphlpapi`），其余子进程补 `CREATE_NO_WINDOW`，打开页面改走 ShellExecute
 
 ### v1.0
 

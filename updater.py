@@ -50,7 +50,8 @@ def app_dir() -> Path:
 
 def _git(args, d, timeout=120):
     return subprocess.run(["git", "-C", str(d)] + args, capture_output=True,
-                          text=True, encoding="utf-8", errors="replace", timeout=timeout)
+                          text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 def git_available(d: Path) -> bool:
