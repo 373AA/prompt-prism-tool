@@ -17,7 +17,7 @@ import urllib.request
 from pathlib import Path
 
 DEFAULT_BASE = "https://ark.cn-beijing.volces.com/api/v3"
-DEFAULT_MODEL = "doubao-seed-1-6-vision-250815"
+DEFAULT_MODEL = "doubao-seed-2-1-lite-260915"
 
 # 本地凭据文件：放在项目目录之外，git 永远扫不到；没有这个文件就跳过
 SECRET_FILES = [
@@ -202,6 +202,50 @@ def ask(image_bytes: bytes, cfg: dict | None = None, timeout: int = 45) -> dict:
                 "ms": int((time.time() - t0) * 1000)})
     if not out["tag"]:
         out.setdefault("msg", "豆包也没认出角色")
+    return out
+
+
+# original / oc 这类不是角色名，是「这图没出自任何作品」的意思，算没认出
+FAKE_CHARS = {"original", "oc", "original_character", "artist_request"}
+
+
+def pick(tags: list, image_bytes: bytes | None = None, char_min: float = 0.5,
+         use_api: bool = True, cfg: dict | None = None) -> dict:
+    """从 tagger 结果里取角色名，纯反推页和主链路共用同一套判断。
+
+    本地 category==4 的最高分够 char_min 就直接用，不够才问豆包；
+    两边都给不出时 from="none"、tag=""，调用方据此标空——绝不编造角色名。
+    返回 {from, tag, confidence, candidates, available, character, work, api_err, api_ms}
+    """
+    chars = [t for t in (tags or [])
+             if t.get("category") == 4
+             and str(t.get("tag", "")).lower().replace(" ", "_") not in FAKE_CHARS]
+    best = max((float(t.get("score") or 0) for t in chars), default=0.0)
+    c = conf(cfg or {})
+    out = {"from": "local" if chars else "none",
+           "tag": chars[0]["tag"] if chars else "",
+           "confidence": round(best, 4),
+           "candidates": [t["tag"] for t in chars[:3]],
+           "available": c["enabled"],
+           "character": "", "work": "", "api_err": "", "api_ms": 0}
+    if best >= char_min:
+        return out
+    if not use_api:
+        out["api_err"] = "豆包识别已关闭"
+        return out
+    if not image_bytes:
+        out["api_err"] = "没有图片数据，豆包那步跳过"
+        return out
+    g = ask(image_bytes, cfg)
+    if g.get("ok"):
+        out.update({"from": "doubao", "tag": g["tag"],
+                    "confidence": g.get("confidence") or 0.99,
+                    "candidates": [g["tag"]],
+                    "character": g.get("character") or "",
+                    "work": g.get("work") or "",
+                    "api_ms": g.get("ms") or 0})
+    else:
+        out["api_err"] = g.get("msg") or "豆包没给出角色"
     return out
 
 

@@ -189,6 +189,22 @@ def mask(key: str) -> str:
     return key[:4] + "*" * max(0, len(key) - 8) + key[-4:] if len(key) > 8 else "*" * len(key)
 
 
+def _put_char_first(tags: list, tag: str, score: float = 0.0) -> list:
+    """把角色标签提到最前。本地已有同名项时合并分数与来源，不新增重复项。"""
+    k = str(tag).lower().replace(" ", "_")
+    hit = next((t for t in tags if str(t.get("tag", "")).lower().replace(" ", "_") == k), None)
+    if hit is not None:
+        tags.remove(hit)
+        hit["score"] = max(float(hit.get("score") or 0), float(score or 0))
+        hit["status"] = "doubao"
+        hit["src"] = list(dict.fromkeys(list(hit.get("src") or []) + ["Doubao"]))
+        tags.insert(0, hit)
+    else:
+        tags.insert(0, {"tag": tag, "score": float(score or 0), "category": 4,
+                        "src": ["Doubao"], "hits": 1, "status": "doubao", "dropped": False})
+    return tags
+
+
 def data_url_bytes(s: str) -> bytes:
     """data:image/png;base64,xxxx -> 原始字节。"""
     if "," in s and s.strip().lower().startswith("data:"):
@@ -249,6 +265,32 @@ def run_job(job_id: str, req: dict) -> None:
                                    "consensus_only": tr.get("consensus_only"),
                                    "text": tr["text"]}
                     meta_src = "tagger"
+                    # 角色名：和「纯反推」页同一套读取（tagger 的 category=4 → 豆包兜底）
+                    try:
+                        char = charid.pick(
+                            tr.get("tags") or [], data_url_bytes(images[0]),
+                            char_min=float(tconf.get("char_min") or 0.5),
+                            use_api=bool(req.get("char_api", tconf.get("char_api", True))),
+                            cfg=cfg)
+                    except Exception as e:  # noqa: BLE001
+                        char = {"from": "none", "tag": "", "confidence": 0,
+                                "candidates": [], "available": False,
+                                "character": "", "work": "",
+                                "api_err": f"{type(e).__name__}: {e}"}
+                    job["char"] = char
+                    if char.get("tag"):
+                        tr["tags"] = _put_char_first(tr["tags"], char["tag"],
+                                                     char.get("confidence") or 0)
+                        meta_text = ", ".join(t["tag"] for t in tr["tags"] if not t.get("dropped"))
+                        used_tagger["text"] = meta_text
+                        used_tagger["char"] = char
+                        job["log"].append(
+                            f"角色：{char['tag']}（来自 {char['from']}"
+                            + (f" / {char['work']}" if char.get("work") else "")
+                            + f" / {char.get('confidence')}）")
+                    else:
+                        job["log"].append("角色：未识别，标记为空"
+                                          + (f"（{char.get('api_err')}）" if char.get("api_err") else ""))
                     extra = f"（{tr['consensus']} 个共识）" if tr.get("consensus") is not None else ""
                     if tr.get("dropped"):
                         extra += f" / 只喂共识，丢弃 {len(tr['dropped'])} 条"
@@ -266,6 +308,7 @@ def run_job(job_id: str, req: dict) -> None:
             n_images=len(images),
             meta_src=meta_src,
             consensus_only=bool(tconf.get("consensus_only")) and meta_src == "tagger",
+            char=job.get("char") or {},
         )
         if mode == "mode3":
             user_text = prompt.build_user("mode3", target, prev_en=req.get("prev_en") or "",
@@ -314,6 +357,7 @@ def run_job(job_id: str, req: dict) -> None:
                       else (cfg.get("api") or {}).get("model")),
             "mode": mode,
             "tagger": used_tagger,
+            "char": job.get("char"),
             "pure": pure,
             "meta_used": meta_text,
         })
@@ -664,46 +708,13 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json({"ok": False, "error": f"{type(e).__name__}: {e}"}, 500)
 
             tags = [dict(t) for t in r["tags"]]
-            # original / oc 这类不是角色名，是「这图没出自任何作品」的意思，算没认出
-            fake = {"original", "oc", "original_character", "artist_request"}
-            chars = [t for t in tags
-                     if t.get("category") == 4 and t["tag"].lower().replace(" ", "_") not in fake]
-            best = max((t["score"] for t in chars), default=0.0)
-            char = {"from": "local" if chars else "none",
-                    "tag": chars[0]["tag"] if chars else "",
-                    "confidence": best,
-                    "candidates": [t["tag"] for t in chars[:3]],
-                    "available": charid.conf(cfg)["enabled"]}
+            # 角色：与主链路共用 charid.pick，读不出就 from=none / tag=""，界面标空
+            char = charid.pick(tags, raw, char_min=char_min, use_api=use_api, cfg=cfg)
             note = ""
-            if best < char_min and use_api:
-                g = charid.ask(raw, cfg)
-                if g.get("ok"):
-                    # 本地已经给了同名角色标签时不再重复插入，只把它提到最前
-                    _k = g["tag"].lower().replace(" ", "_")
-                    _hit = next((t for t in tags
-                                 if t["tag"].lower().replace(" ", "_") == _k), None)
-                    if _hit is not None:
-                        tags.remove(_hit)
-                        _hit["score"] = max(float(_hit.get("score") or 0),
-                                            float(g.get("confidence", 0) or 0))
-                        _hit["status"] = "doubao"
-                        _hit["src"] = list(dict.fromkeys(list(_hit.get("src") or []) + ["Doubao"]))
-                        tags.insert(0, _hit)
-                    else:
-                        tags.insert(0, {"tag": g["tag"], "score": g.get("confidence", 0),
-                                        "category": 4, "src": ["Doubao"], "hits": 1,
-                                        "status": "doubao", "dropped": False})
-                    char.update({"from": "doubao", "tag": g["tag"],
-                                 "character": g.get("character"), "work": g.get("work"),
-                                 "confidence": g.get("confidence", 0),
-                                 "api_ms": g.get("ms")})
-                else:
-                    char["api_err"] = g.get("msg")
-                    note = g.get("msg") or ""
-            elif best < char_min:
-                note = ("反推模型没给出角色标签；"
-                        + ("没配 ARK_API_KEY，豆包那步跳过了" if not char["available"]
-                           else "豆包识别已关闭"))
+            if char.get("from") == "doubao":
+                tags = _put_char_first(tags, char["tag"], char.get("confidence") or 0)
+            elif char.get("from") == "none":
+                note = char.get("api_err") or "反推模型和豆包都没认出角色，角色段留空"
 
             text = ", ".join(t["tag"] for t in tags if not t.get("dropped"))
             return self._json({

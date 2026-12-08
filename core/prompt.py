@@ -45,7 +45,8 @@ def build_system(skill_dir: str, target: str) -> str:
 
 def build_user(mode: str, target: str, meta: str = "", prev_en: str = "",
                anchor: dict | None = None, n_images: int = 1,
-               meta_src: str = "raw", consensus_only: bool = False) -> str:
+               meta_src: str = "raw", consensus_only: bool = False,
+               char: dict | None = None) -> str:
     label = TARGETS.get(target, {}).get("label", target)
     a = anchor or {}
     anchor_block = f"""【目标角色 LoRA 锚定信息（可选，无替换要求请留空）】
@@ -92,7 +93,21 @@ def build_user(mode: str, target: str, meta: str = "", prev_en: str = "",
 
     which = ("Mode 1（原图＋原词／元数据）"
              if (mode == "mode1" and meta_txt and not from_tagger) else "Mode 2（仅原图）")
+
+    c = char or {}
+    ctag = str(c.get("tag") or "").strip()
+    if ctag:
+        extra = " / ".join(x for x in [c.get("character"), c.get("work")] if x)
+        char_block = (f"【角色（已识别）】：{ctag}" + (f"（{extra}）" if extra else "") + "\n"
+                      "角色标签已经放在标签串最前面。第 8 段请沿用这个角色名，不要换成别的角色或写回 "
+                      "original / oc；如果画面明显不是这个角色，按图改，并在第 1 段说明判断依据。\n")
+    else:
+        char_block = ("【角色】：未识别（空）\n"
+                      "本地反推和豆包都没给出角色名。不要编造作品名或角色名，第 8 段不要出现任何角色/"
+                      "作品标签，按画面特征描述即可。\n")
+
     return f"""【目标底模】：{label}
+{char_block}
 {meta_head}
 {meta_txt or '（空）'}
 
