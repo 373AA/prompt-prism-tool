@@ -388,6 +388,9 @@
           <p class="hint">凭证走环境变量 <code>ARK_API_KEY</code>，不写进配置文件。模型名可用
             <code>ARK_MODEL</code> 覆盖，默认 doubao-seed-1-6-vision-250815。</p>
           <div class="st2" id="pdArkInfo"></div>
+          <div class="row" style="margin-top:8px">
+            <button id="pdArkRe">重新检测</button>
+          </div>
         </div>
       </details>
     </section>
@@ -756,12 +759,14 @@ async function pdInit(){
   if($('#pdArkInfo').textContent) return;
   try{
     const s = await api('/api/charid/status');
+    const srcName = {env:'环境变量 ARK_API_KEY', file:'本地凭据文件', config:'配置文件'}[s.src];
     $('#pdArkInfo').innerHTML = s.has_key
-      ? `已读到 <code>ARK_API_KEY</code> · 模型 <b>${esc(s.model)}</b><br>${esc(s.base)}`
-      : `没读到 <code>ARK_API_KEY</code>。角色那一步会跳过，其余标签照常出。`;
+      ? `已读到 <code>ARK_API_KEY</code>（来自 ${esc(srcName)}） · 模型 <b>${esc(s.model)}</b><br>${esc(s.base)}`
+      : `没读到 key。把火山方舟的 Key 粘进 <code>${esc(s.file)}</code> 这一行文件里，保存后点下面的按钮刷新即可。`
+        + `<br>也可以用环境变量 <code>ARK_API_KEY</code>。`;
     if(!s.has_key){
       $('#pdCharApi').checked = false;
-      $('#pdCharApiInfo').textContent = '未配置凭证（设 ARK_API_KEY 后重启服务即可）';
+      $('#pdCharApiInfo').textContent = '未配置凭证，角色那一步会跳过';
     }
   }catch(e){ /* 服务没起来时静默 */ }
 }
@@ -866,6 +871,20 @@ async function pdRun(){
   }finally{ btn.disabled = false; btn.textContent = '出标签'; }
 }
 $('#pdRun').addEventListener('click', pdRun);
+$('#pdArkRe').addEventListener('click', async ()=>{
+  $('#pdArkInfo').textContent = '';
+  await pdInit();
+  try{
+    const s = await api('/api/charid/status');
+    if(s.has_key){
+      $('#pdCharApi').checked = true;
+      $('#pdCharApiInfo').textContent = '';
+      toast('读到 key 了（' + ({env:'环境变量',file:'本地文件',config:'配置文件'}[s.src]||s.src) + '）');
+    }else{
+      toast('还是没读到 key');
+    }
+  }catch(e){ toast('检测失败'); }
+});
 $('#pdCopy').addEventListener('click', ()=>{
   navigator.clipboard.writeText($('#pdOut').value)
     .then(()=>toast('已复制')).catch(()=>toast('复制失败'));

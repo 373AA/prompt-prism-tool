@@ -19,6 +19,27 @@ from pathlib import Path
 DEFAULT_BASE = "https://ark.cn-beijing.volces.com/api/v3"
 DEFAULT_MODEL = "doubao-seed-1-6-vision-250815"
 
+# 本地凭据文件：放在项目目录之外，git 永远扫不到；没有这个文件就跳过
+SECRET_FILES = [
+    Path(r"E:\doubaozhuangyong\.secrets\ark.txt"),
+    Path.home() / ".ark_key",
+]
+
+
+def _from_file() -> str:
+    for p in SECRET_FILES:
+        try:
+            if p.is_file():
+                for line in p.read_text(encoding="utf-8").splitlines():
+                    s = line.strip()
+                    if s and not s.startswith("#") and "=" in s:
+                        s = s.split("=", 1)[1].strip().strip('"').strip("'")
+                    if s and not s.startswith("#"):
+                        return s
+        except Exception:  # noqa: BLE001
+            continue
+    return ""
+
 PROMPT = """你是动漫角色识别助手。看这张图，说出画面主体角色是谁。
 
 只输出一行 JSON，不要 markdown 代码块，不要解释：
@@ -33,12 +54,20 @@ PROMPT = """你是动漫角色识别助手。看这张图，说出画面主体�
 
 
 def conf(cfg: dict | None = None) -> dict:
-    """密钥 / 地址 / 模型名的取值顺序：环境变量 > config.json 的 charid 段 > 默认。"""
+    """密钥取值顺序：环境变量 > 本地凭据文件 > config.json 的 charid 段。
+
+    凭据文件放在项目目录之外，不进仓库；config.json 本身也在 .gitignore 里。
+    """
     c = ((cfg or {}).get("charid") or {})
-    key = os.environ.get("ARK_API_KEY") or c.get("key") or ""
+    env_key = os.environ.get("ARK_API_KEY") or ""
+    file_key = "" if env_key else _from_file()
+    cfg_key = c.get("key") or ""
+    key = env_key or file_key or cfg_key
     base = (os.environ.get("ARK_BASE_URL") or c.get("base_url") or DEFAULT_BASE).rstrip("/")
     model = os.environ.get("ARK_MODEL") or c.get("model") or DEFAULT_MODEL
-    return {"key": key, "base": base, "model": model, "enabled": bool(key)}
+    src = "env" if env_key else ("file" if file_key else ("config" if cfg_key else ""))
+    return {"key": key, "base": base, "model": model,
+            "enabled": bool(key), "src": src}
 
 
 def _fallback_proxy() -> str | None:
@@ -165,5 +194,7 @@ def ask(image_bytes: bytes, cfg: dict | None = None, timeout: int = 45) -> dict:
 
 def status(cfg: dict | None = None) -> dict:
     c = conf(cfg)
+    p = SECRET_FILES[0]
     return {"enabled": c["enabled"], "model": c["model"], "base": c["base"],
-            "has_key": bool(c["key"])}
+            "has_key": bool(c["key"]), "src": c["src"],
+            "file": str(p), "file_exists": p.is_file()}
