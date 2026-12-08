@@ -73,6 +73,8 @@ def main():
                 logs = [l for l in (p.get("log") or []) if "第二轮" in l or "替换" in l or "锚定" in l]
                 print("LOG:", "\n     ".join(logs))
                 print("anchor_applied:", res.get("anchor_applied"))
+                secs = res.get("sections") or []
+                print("段数:", len(secs), [(s.get("n"), (s.get("title") or "")[:14]) for s in secs])
                 print("CARD:\n" + (res.get("card") or "")[:1200])
                 print("\nPROMPT:\n" + (res.get("prompt") or ""))
                 break
