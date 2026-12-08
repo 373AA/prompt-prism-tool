@@ -8,6 +8,8 @@ config.json、models、taggers、bin、logs、runtime 这些用户数据不动�
 from __future__ import annotations
 
 import importlib.util
+import json
+import socket
 import subprocess
 import sys
 import threading
@@ -125,6 +127,20 @@ class Launcher(tk.Tk):
         self.lnk.pack(side="left", padx=(10, 0))
         self.lnk.bind("<Button-1>", lambda e: self.open_page())
 
+        # 右边：端口可改，端口被占时也能在这儿换一个
+        self.port_var = tk.StringVar(value=str(self._cfg_port()))
+        tk.Button(bar, text="应用", command=self.apply_port, bg="#2b313b", fg="#c3c9d4",
+                  relief="flat", font=("Microsoft YaHei UI", 9), padx=9, pady=3,
+                  activebackground="#333a45", activeforeground=FG,
+                  disabledforeground="#565d6b", cursor="hand2").pack(side="right", padx=(6, 10))
+        self.port_entry = tk.Entry(bar, textvariable=self.port_var, width=6, bg="#0f1216", fg=FG,
+                                   insertbackground=FG, relief="flat", justify="center",
+                                   font=("Consolas", 10))
+        self.port_entry.pack(side="right", ipady=2)
+        self.port_entry.bind("<Return>", lambda e: self.apply_port())
+        tk.Label(bar, text="端口", bg=BG2, fg=DIM,
+                 font=("Microsoft YaHei UI", 9)).pack(side="right", padx=(0, 6))
+
         row1 = tk.Frame(self, bg=BG)
         row1.pack(fill="x", padx=18, pady=(2, 4))
         self.b_start = self._btn(row1, "启动服务", self.do_start, primary=True)
@@ -216,7 +232,7 @@ class Launcher(tk.Tk):
     # ---------- 服务 ----------
     def _autostart(self):
         try:
-            self.do_start(quiet=True)
+            self.do_start(quiet=False)
         except Exception:
             self.log(traceback.format_exc(), "bad")
 
@@ -235,16 +251,9 @@ class Launcher(tk.Tk):
     def do_start(self, quiet=False):
         if self.httpd is not None:
             return
-        cfgp = APP / "config.json"
-        port = 8792
-        if cfgp.exists():
-            import json as _j
-            try:
-                port = int(_j.loads(cfgp.read_text(encoding="utf-8")).get("port") or 8792)
-            except Exception:
-                pass
+        port = self._cfg_port()
 
-        # 端口已经有服务在跑（上次没退干净，或命令行起的），直接认
+        # 端口已经有本工具的服务在跑（上次没退干净，或命令行起的），直接认
         if self._probe(port):
             self.url = f"http://127.0.0.1:{port}/"
             self.log(f"端口 {port} 上已经有服务，直接连", "ok")
@@ -253,9 +262,24 @@ class Launcher(tk.Tk):
                 self.open_page()
             return
 
+        # 被别的程序占了就往后找一个空的，别让用户卡在报错上
+        if not self._port_free(port):
+            alt = self._next_free(port)
+            self.log(f"端口 {port} 被别的程序占了，自动改用 {alt}", "warn")
+            port = alt
+            self._save_cfg_port(port)
+            self.port_var.set(str(port))
+
         self.log("加载服务端…")
         self.mod = self._load_server()
-        self.httpd = self.mod.ThreadingHTTPServer(("127.0.0.1", port), self.mod.Handler)
+        try:
+            self.httpd = self.mod.ThreadingHTTPServer(("127.0.0.1", port), self.mod.Handler)
+        except OSError:
+            port = self._next_free(port)
+            self.log(f"还是起不来，再换 {port}", "warn")
+            self._save_cfg_port(port)
+            self.port_var.set(str(port))
+            self.httpd = self.mod.ThreadingHTTPServer(("127.0.0.1", port), self.mod.Handler)
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
         self.url = f"http://127.0.0.1:{port}/"
@@ -277,6 +301,83 @@ class Launcher(tk.Tk):
         self.thread = None
         self._set_state(False)
         self.log("已停止", "dim")
+
+    # ---------- 端口 ----------
+    def _cfg_port(self) -> int:
+        cfgp = APP / "config.json"
+        if cfgp.exists():
+            try:
+                return int(json.loads(cfgp.read_text(encoding="utf-8")).get("port") or 8792)
+            except Exception:
+                pass
+        return 8792
+
+    def _save_cfg_port(self, port: int):
+        cfgp = APP / "config.json"
+        data = {}
+        if cfgp.exists():
+            try:
+                data = json.loads(cfgp.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    data = {}
+            except Exception:
+                data = {}
+        data["port"] = int(port)
+        cfgp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    @staticmethod
+    def _port_free(port: int) -> bool:
+        s = socket.socket()
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+        finally:
+            s.close()
+
+    def _next_free(self, start: int) -> int:
+        for p in range(start + 1, min(start + 80, 65535)):
+            if self._port_free(p):
+                return p
+        return start
+
+    def apply_port(self):
+        txt = (self.port_var.get() or "").strip()
+        if not txt.isdigit() or not (1 <= int(txt) <= 65535):
+            messagebox.showwarning("端口不对", "端口要填 1-65535 之间的整数")
+            self.port_var.set(str(self._cfg_port()))
+            return
+        port = int(txt)
+        running = self.httpd is not None
+        cur = self._cfg_port()
+        if port == cur and running:
+            self.log(f"已经在用 {port} 了", "dim")
+            return
+        if not self._port_free(port) and port != cur:
+            alt = self._next_free(port)
+            if not messagebox.askyesno(
+                    "这个端口被占了",
+                    f"{port} 已经被别的程序占用。\n换成空闲的 {alt} 吗？"):
+                self.port_var.set(str(cur))
+                return
+            port = alt
+            self.port_var.set(str(port))
+
+        self._save_cfg_port(port)
+        self.log(f"端口设为 {port}（已写进 config.json）", "ok")
+        if running:
+            self.log("按新端口重启服务…", "dim")
+            self.do_stop()
+            self.after(250, lambda: self._restart_quiet())
+        else:
+            self.log("下次启动就用这个端口", "dim")
+
+    def _restart_quiet(self):
+        try:
+            self.do_start(quiet=False)
+        except Exception:
+            self.log(traceback.format_exc(), "bad")
 
     @staticmethod
     def _probe(port) -> bool:

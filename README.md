@@ -63,6 +63,7 @@ HuggingFace 直连慢的话，域名换成 `hf-mirror.com` 一般能跑满带宽
 双击 `LuLu启动器.exe`。窗口一开就自动起服务并打开页面，左边绿点表示在跑。
 
 - **检查更新 / 立即更新**：拉 GitHub 上的最新提交。目录里是 git 仓库就走 `git pull --ff-only`，没有 git 就下分支 zip 覆盖
+- **改端口**：状态栏右侧填端口，回车或点「应用」即写进 `config.json` 并按新端口重启；配置的端口被别的程序占住时，启动器自动往后找空端口并在日志里说明
 - 覆盖只动代码：`config.json`、`models\`、`taggers\`、`bin\`、`logs\`、`runtime\` 一律跳过
 - 本地有未提交的改动时不会闷头覆盖，先问一次；改过的文件备份到 `backup\<时间戳>\` 再对齐远端
 - 更新完自动重启服务，窗口不用关
@@ -373,7 +374,7 @@ prompt-prism-tool\
 - 修复：豆包补的角色与本地标签重名时只提前、不新增，避免标签串出现两个同名项
 - 默认模型改为 `doubao-seed-2-1-lite-260915`，并提醒需先在方舟「开通管理」里开通模型
 - 页头显示版本号 `v1.1`
-- 新增 **`LuLu启动器.exe`**：一个窗口管启动、开页面、检查更新、拉更新；exe 自带 Python 运行时与 onnxruntime，目标机器不用装环境（源码见 `launcher.py` / `updater.py`）
+- 新增 **`LuLu启动器.exe`**：一个窗口管启动、开页面、检查更新、拉更新、改端口；exe 自带 Python 运行时与 onnxruntime，目标机器不用装环境（源码见 `launcher.py` / `updater.py`）
 
 ### v1.0
 
