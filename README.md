@@ -16,7 +16,7 @@ v1.1 多了**第三条通道「纯反推」**：整条链路里没有大模型�
 
 | 你的情况 | 怎么做 | 要装什么 |
 |---|---|---|
-| 只想用，机器上没有 Python | 下 [Release 包](https://github.com/373AA/prompt-prism-tool/releases/latest)（55 MB），解压，双击 `LuLu启动器.exe` | 什么都不用装 |
+| 只想用，机器上没有 Python | 下 [Release 包](https://github.com/373AA/prompt-prism-tool/releases/latest)（58 MB），解压，双击 `LuLu启动器.exe` | 什么都不用装 |
 | 机器上已有 Python 3.10+ | `git clone` → `pip install -r requirements.txt` → `python server.py` | 四个包，约 200 MB |
 | 想改代码 | 同上，改完用启动器里的「立即更新」推拉 | 同上 |
 
@@ -372,7 +372,7 @@ prompt-prism-tool\
 - 新增 **`LuLu启动器.exe`**：窗口管启动、开页面、检查更新、拉更新、改端口；自带 Python 运行时与 onnxruntime，目标机器不用装环境
 - 修复：exe 启动闪黑框——端口归属查询从 `netstat` 改成系统 API 直查（`iphlpapi`），其余子进程补 `CREATE_NO_WINDOW`，开页面走 ShellExecute
 - 启动器拆两层：`entry.py`（打 exe 的引导层）+ `launcher.py`（界面，放磁盘上），以后改界面不用重新打包
-- 打包好的启动器挂在 [Release](https://github.com/373AA/prompt-prism-tool/releases/tag/v1.1)：`LuLu-Prism-Launcher-v1.1.zip`，55 MB，解压即用
+- 打包好的启动器挂在 [Release](https://github.com/373AA/prompt-prism-tool/releases/tag/v1.1)：`LuLu-Prism-Launcher-v1.1.zip`，58 MB，解压即用
 
 ### v1.0
 
