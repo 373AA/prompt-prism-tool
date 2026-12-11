@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
-"""角色识别：反推模型认不出角色时，把图丢给豆包（火山方舟）视觉接口问一次。
+"""角色识别：反推模型认不出角色时，再问一次「API 大模型」补名字。
+
+默认直接沿用 config.json 的 api 段（地址/Key/模型同一套，智谱 GLM、火山方舟、
+任何 OpenAI 兼容端点都行），不用第二份凭证；charid.source 写成 "ark" 时才退回
+旧的方舟专用通道（环境变量 ARK_API_KEY > 本地凭据文件 > config.charid）。
 
 只干一件事——图进去，角色名出来。不参与提示词生成，也不碰其它链路。
-凭证走环境变量 ARK_API_KEY，配置文件里不留明文（想写也可以，env 优先）。
 """
 from __future__ import annotations
 
@@ -54,11 +57,23 @@ PROMPT = """你是动漫角色识别助手。看这张图，说出画面主体�
 
 
 def conf(cfg: dict | None = None) -> dict:
-    """密钥取值顺序：环境变量 > 本地凭据文件 > config.json 的 charid 段。
+    """取角色识别要用的接口。
 
-    凭据文件放在项目目录之外，不进仓库；config.json 本身也在 .gitignore 里。
+    默认沿用 config.json 的 api 段（和主链路同一套地址、Key、模型）；
+    charid.source == "ark" 时才回退旧方舟通道，取值顺序：
+    环境变量 > 本地凭据文件 > config.json 的 charid 段。
     """
-    c = ((cfg or {}).get("charid") or {})
+    cfg = cfg or {}
+    c = (cfg.get("charid") or {})
+    a = (cfg.get("api") or {})
+    mode = (c.get("source") or "api").strip().lower()
+
+    if mode != "ark" and (a.get("model") or "").strip():
+        key = (os.environ.get("PRISM_API_KEY") or a.get("key") or "").strip()
+        base = (a.get("base_url") or DEFAULT_BASE).strip().rstrip("/")
+        return {"key": key, "base": base, "model": a["model"].strip(),
+                "enabled": bool(key), "src": "api", "mode": "api"}
+
     env_key = os.environ.get("ARK_API_KEY") or ""
     file_key = "" if env_key else _from_file()
     cfg_key = c.get("key") or ""
@@ -67,7 +82,7 @@ def conf(cfg: dict | None = None) -> dict:
     model = os.environ.get("ARK_MODEL") or c.get("model") or DEFAULT_MODEL
     src = "env" if env_key else ("file" if file_key else ("config" if cfg_key else ""))
     return {"key": key, "base": base, "model": model,
-            "enabled": bool(key), "src": src}
+            "enabled": bool(key), "src": src, "mode": "ark"}
 
 
 def _fallback_proxy() -> str | None:
@@ -99,6 +114,7 @@ def _data_url(image_bytes: bytes, max_side: int = 1024, quality: int = 88) -> st
 
 def _parse(text: str) -> dict:
     t = (text or "").strip()
+    t = re.sub(r"</?(?:answer|output|result)>", "", t).strip()
     t = re.sub(r"^```(?:json)?\s*|\s*```$", "", t, flags=re.S).strip()
     m = re.search(r"\{.*\}", t, flags=re.S)
     if m:
@@ -134,25 +150,47 @@ def _http_msg(e) -> str:
     return f"{e.code}：{msg[:120]}"
 
 
+def _strip_think(t: str) -> str:
+    """思考型模型（GLM thinking 系）先吐一段推理，砍掉只留正文。"""
+    cut = -1
+    for m in ("end_of_thought>", "</" "think>"):
+        i = t.find(m)
+        if i != -1 and (cut == -1 or i < cut):
+            cut = i + len(m)
+    return t[cut:] if cut != -1 else t
+
+
 def ask(image_bytes: bytes, cfg: dict | None = None, timeout: int = 45) -> dict:
     """返回 {ok, tag, character, work, confidence, model, ms, msg}。"""
     c = conf(cfg)
     if not c["enabled"]:
         return {"ok": False, "reason": "no_key",
-                "msg": "没有 ARK_API_KEY，角色识别跳过（其它标签照常出）"}
+                "msg": "API 那组没填 Key，角色识别跳过（其它标签照常出）"}
+
+    # 先把人头裁出来再发：全身图里脸太小，模型认不准
+    crop_meta: dict = {}
+    payload = image_bytes
+    if ((cfg or {}).get("charid") or {}).get("crop_head", True):
+        try:
+            from core import headdet
+            payload, crop_meta = headdet.crop_head(image_bytes, cfg)
+        except Exception as e:  # noqa: BLE001  裁切失败不影响主流程
+            crop_meta = {"ok": False, "reason": f"{type(e).__name__}: {e}"}
+
     body = {
         "model": c["model"],
         "messages": [{
             "role": "user",
             "content": [
-                {"type": "image_url", "image_url": {"url": _data_url(image_bytes)}},
+                {"type": "image_url", "image_url": {"url": _data_url(payload)}},
                 {"type": "text", "text": PROMPT},
             ],
         }],
         "temperature": 0.1,
-        "max_tokens": 200,
+        # 思考型模型会先花掉一部分 token 再出 JSON，留足余量
+        "max_tokens": 600,
     }
-    if "vision" in c["model"] or "seed" in c["model"]:
+    if any(w in c["model"] for w in ("vision", "seed", "glm")):
         body["thinking"] = {"type": "disabled"}   # 认角色不需要深度思考，关掉快很多
     req = urllib.request.Request(
         c["base"] + "/chat/completions",
@@ -183,25 +221,30 @@ def ask(image_bytes: bytes, cfg: dict | None = None, timeout: int = 45) -> dict:
             break
         except urllib.error.HTTPError as e:
             return {"ok": False, "reason": f"http_{e.code}",
-                    "msg": "豆包接口 " + _http_msg(e), "model": c["model"]}
+                    "msg": "接口 " + _http_msg(e), "model": c["model"],
+                    "crop": crop_meta}
         except Exception as e:  # noqa: BLE001
             last = e
             if not proxy:
                 continue
             return {"ok": False, "reason": type(e).__name__,
-                    "msg": f"连不上：{e}", "model": c["model"]}
+                    "msg": f"连不上：{e}", "model": c["model"],
+                    "crop": crop_meta}
     else:
         return {"ok": False, "reason": type(last).__name__,
-                "msg": f"连不上：{last}", "model": c["model"]}
+                "msg": f"连不上：{last}", "model": c["model"],
+                "crop": crop_meta}
     try:
         txt = d["choices"][0]["message"]["content"]
     except Exception:  # noqa: BLE001
-        return {"ok": False, "reason": "bad_reply", "msg": str(d)[:300], "model": c["model"]}
-    out = _parse(txt if isinstance(txt, str) else str(txt))
+        return {"ok": False, "reason": "bad_reply", "msg": str(d)[:300],
+                "model": c["model"], "crop": crop_meta}
+    out = _parse(_strip_think(txt if isinstance(txt, str) else str(txt)))
     out.update({"ok": bool(out["tag"]), "model": c["model"],
+                "crop": crop_meta,
                 "ms": int((time.time() - t0) * 1000)})
     if not out["tag"]:
-        out.setdefault("msg", "豆包也没认出角色")
+        out.setdefault("msg", "大模型也没认出角色")
     return out
 
 
@@ -213,7 +256,7 @@ def pick(tags: list, image_bytes: bytes | None = None, char_min: float = 0.5,
          use_api: bool = True, cfg: dict | None = None) -> dict:
     """从 tagger 结果里取角色名，纯反推页和主链路共用同一套判断。
 
-    本地 category==4 的最高分够 char_min 就直接用，不够才问豆包；
+    本地 category==4 的最高分够 char_min 就直接用，不够才问 API 大模型；
     两边都给不出时 from="none"、tag=""，调用方据此标空——绝不编造角色名。
     返回 {from, tag, confidence, candidates, available, character, work, api_err, api_ms}
     """
@@ -232,15 +275,15 @@ def pick(tags: list, image_bytes: bytes | None = None, char_min: float = 0.5,
     if best >= char_min:
         return out
     if not use_api:
-        out["api_err"] = "豆包识别已关闭"
+        out["api_err"] = "大模型识别已关闭"
         return out
     if not image_bytes:
-        out["api_err"] = "没有图片数据，豆包那步跳过"
+        out["api_err"] = "没有图片数据，大模型那步跳过"
         return out
     g = ask(image_bytes, cfg)
     if g.get("ok"):
         tag, how = g["tag"], ""
-        # 豆包写的 tag 不一定和站上一致，拿 danbooru 词典收敛一次（精确/别名/作品后缀/前缀）
+        # 大模型写的 tag 不一定和站上一致，拿 danbooru 词典收敛一次（精确/别名/作品后缀/前缀）
         try:
             from core import chardict
             r = chardict.normalize(character=g.get("character") or "",
@@ -251,15 +294,18 @@ def pick(tags: list, image_bytes: bytes | None = None, char_min: float = 0.5,
                 how = r.get("how") or ""
         except Exception:  # noqa: BLE001  词典坏了不影响主链路
             how = ""
-        out.update({"from": "doubao", "tag": tag,
+        out.update({"from": "api", "tag": tag,
                     "confidence": g.get("confidence") or 0.99,
                     "candidates": [tag],
                     "character": g.get("character") or "",
                     "work": g.get("work") or "",
                     "api_ms": g.get("ms") or 0,
+                    "crop": g.get("crop") or {},
                     "dict": how})
     else:
-        out["api_err"] = g.get("msg") or "豆包没给出角色"
+        out["api_err"] = g.get("msg") or "大模型没给出角色"
+        out["api_ms"] = g.get("ms") or 0
+        out["crop"] = g.get("crop") or {}
     return out
 
 
@@ -267,7 +313,7 @@ def status(cfg: dict | None = None) -> dict:
     c = conf(cfg)
     p = SECRET_FILES[0]
     return {"enabled": c["enabled"], "model": c["model"], "base": c["base"],
-            "has_key": bool(c["key"]), "src": c["src"],
+            "has_key": bool(c["key"]), "src": c["src"], "mode": c["mode"],
             "tail": (c["key"][-4:] if c["key"] else ""),
             "file": str(p), "file_exists": p.is_file()}
 
@@ -303,7 +349,9 @@ def ping(cfg: dict | None = None, key: str = "", base: str = "", model: str = ""
     b = ((base or "").strip() or c["base"]).rstrip("/")
     m = (model or "").strip() or c["model"]
     body = {"model": m, "messages": [{"role": "user", "content": "只回两个字：可用"}],
-            "max_tokens": 8, "temperature": 0}
+            "max_tokens": 32, "temperature": 0}
+    if any(w in m for w in ("vision", "seed", "glm")):
+        body["thinking"] = {"type": "disabled"}
     req = urllib.request.Request(
         b + "/chat/completions", data=json.dumps(body).encode(), method="POST",
         headers={"Content-Type": "application/json", "Authorization": "Bearer " + k,
@@ -314,8 +362,13 @@ def ping(cfg: dict | None = None, key: str = "", base: str = "", model: str = ""
         with op.open(req, timeout=30) as r:
             d = json.loads(r.read().decode())
         txt = (d.get("choices") or [{}])[0].get("message", {}).get("content", "")
+        txt = str(txt)
+        if "end_of_thought>" in txt:
+            txt = txt.split("end_of_thought>", 1)[1].strip()
+        if "可用" in txt:
+            txt = "可用"
         return {"ok": True, "ms": int((time.time() - t0) * 1000),
-                "model": m, "reply": str(txt)[:40]}
+                "model": m, "reply": txt.strip()[:40]}
     except urllib.error.HTTPError as e:
         return {"ok": False, "code": e.code, "msg": _http_msg(e)}
     except Exception as e:  # noqa: BLE001

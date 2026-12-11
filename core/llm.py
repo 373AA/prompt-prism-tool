@@ -15,6 +15,12 @@ import requests
 # 打包成 windowed exe 后没有控制台，外部命令一不小心就弹黑框
 _NO_WIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
+# 智谱免费视觉模型的输出上限（超了返回 400 code 1210）
+MODEL_MAX_TOKENS = {
+    "glm-4.6v-flash": 1024,
+    "glm-4v-flash": 1024,
+}
+
 
 def _pids_via_iphlpapi(port: int) -> list[int]:
     """直接问系统要端口归属，不起 netstat 进程，也就不会闪黑框。"""
@@ -196,6 +202,16 @@ def _endpoint(base_url: str) -> str:
     return u + "/v1/chat/completions"
 
 
+def _strip_think(t: str) -> str:
+    """砍掉思考型模型的 think 块，只留正文。"""
+    cut = -1
+    for m in ("end_of_thought>", "</" "think>"):
+        i = t.find(m)
+        if i != -1 and (cut == -1 or i < cut):
+            cut = i + len(m)
+    return t[cut:] if cut != -1 else t
+
+
 def chat_stream(base_url: str, key: str, model: str, messages: list,
                 cfg: dict, on_delta=None) -> dict:
     """流式调用 OpenAI 兼容接口，边收边回调。返回 {text, tokens, finish}。"""
@@ -203,8 +219,16 @@ def chat_stream(base_url: str, key: str, model: str, messages: list,
     if not url:
         raise RuntimeError("没有可用的接口地址")
 
+    # 模型排队/过载（429、503）时按 api.fallback_models 依次降级，
+    # 这样 glm-4.6v-flash 高峰期卡住，整次反推也不会直接失败。
+    models: list[str] = [model or "local"]
+    for m in ((cfg.get("api") or {}).get("fallback_models") or []):
+        m = (m or "").strip()
+        if m and m not in models:
+            models.append(m)
+
     body = {
-        "model": model or "local",
+        "model": models[0],
         "messages": messages,
         "temperature": float(cfg.get("temperature", 0.3)),
         "max_tokens": int(cfg.get("max_tokens", 3000)),
@@ -219,42 +243,95 @@ def chat_stream(base_url: str, key: str, model: str, messages: list,
         headers["Authorization"] = f"Bearer {key}"
 
     timeout = int(cfg.get("timeout_sec", 900))
-    parts: list[str] = []
-    finish = ""
-    usage: dict = {}
+    last_err = ""
 
-    with requests.post(url, headers=headers, json=body,
-                       stream=True, timeout=(30, timeout)) as r:
-        if r.status_code >= 400:
-            detail = r.text[:800]
-            raise RuntimeError(f"HTTP {r.status_code}: {detail}")
-        for raw in r.iter_lines(decode_unicode=False):
-            if not raw:
-                continue
-            line = raw.decode("utf-8", "ignore").strip()
-            if line.startswith("data:"):
-                line = line[5:].strip()
-            if not line or line == "[DONE]":
-                continue
-            try:
-                obj = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if obj.get("usage"):
-                usage = obj["usage"]
-            ch = (obj.get("choices") or [{}])[0]
-            delta = ch.get("delta") or {}
-            piece = delta.get("content") or ""
-            if piece:
-                parts.append(piece)
+    for i, mdl in enumerate(models):
+        body["model"] = mdl
+        # 部分 GLM 视觉模型的 max_tokens 上限只有 1024，超了直接 400
+        mt = int(cfg.get("max_tokens", 3000))
+        cap = MODEL_MAX_TOKENS.get(mdl)
+        if cap:
+            mt = min(mt, cap)
+        body["max_tokens"] = mt
+        if "thinking" in mdl:
+            # 思考型模型默认关掉思考，免得  thinking 块污染分段解析
+            body["thinking"] = {"type": "disabled"}
+        else:
+            body.pop("thinking", None)
+
+        parts: list[str] = []
+        finish = ""
+        usage: dict = {}
+        busy = False
+
+        # 思考型模型会先吐  thinking... ，这段不往界面抛
+        gate = {"buf": "", "open": False}
+
+        def _emit(piece: str) -> None:
+            if gate["open"]:
                 if on_delta:
                     on_delta(piece)
-            if ch.get("finish_reason"):
-                finish = ch["finish_reason"]
+                return
+            gate["buf"] += piece
+            b = gate["buf"]
+            if "end_of_thought>" in b:
+                gate["open"] = True
+                tail = b.split("end_of_thought>", 1)[1]
+                gate["buf"] = ""
+                if tail and on_delta:
+                    on_delta(tail)
+            elif not b.lstrip().startswith("<") or (
+                ">" in b[:24] and "think" not in b[:24].lower()
+            ):
+                gate["open"] = True
+                gate["buf"] = ""
+                if on_delta:
+                    on_delta(b)
 
-    return {
-        "text": "".join(parts),
-        "tokens": usage.get("completion_tokens") or 0,
-        "prompt_tokens": usage.get("prompt_tokens") or 0,
-        "finish": finish,
-    }
+        with requests.post(url, headers=headers, json=body,
+                           stream=True, timeout=(30, timeout)) as r:
+            if r.status_code in (429, 503) and i + 1 < len(models):
+                # 模型排队/过载：换下一个模型再试
+                last_err = f"{mdl} HTTP {r.status_code}: {r.text[:200]}"
+                busy = True
+            elif r.status_code >= 400:
+                detail = r.text[:800]
+                raise RuntimeError(f"HTTP {r.status_code}: {detail}")
+            else:
+                for raw in r.iter_lines(decode_unicode=False):
+                    if not raw:
+                        continue
+                    line = raw.decode("utf-8", "ignore").strip()
+                    if line.startswith("data:"):
+                        line = line[5:].strip()
+                    if not line or line == "[DONE]":
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if obj.get("usage"):
+                        usage = obj["usage"]
+                    ch = (obj.get("choices") or [{}])[0]
+                    delta = ch.get("delta") or {}
+                    piece = delta.get("content") or ""
+                    if piece:
+                        parts.append(piece)
+                        _emit(piece)
+                    if ch.get("finish_reason"):
+                        finish = ch["finish_reason"]
+
+        if busy:
+            continue
+
+        text = _strip_think("".join(parts))
+
+        return {
+            "text": text,
+            "tokens": usage.get("completion_tokens") or 0,
+            "prompt_tokens": usage.get("prompt_tokens") or 0,
+            "finish": finish,
+            "model": mdl,
+        }
+
+    raise RuntimeError("模型都不可用：" + (last_err or "未知原因"))

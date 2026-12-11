@@ -230,7 +230,7 @@
           <label class="chk"><input type="checkbox" id="tgCons"> 只喂共识</label>
         </div>
         <label class="chk" style="margin-top:7px"><input type="checkbox" id="charApi" checked>
-          认不出角色时问豆包</label>
+          认不出角色时问 API 大模型</label>
         <div class="st2" id="charApiInfo"></div>
         <div class="tghd" id="tghd" hidden></div>
         <div class="tagwrap" id="tagwrap" hidden></div>
@@ -299,14 +299,11 @@
             <button id="btnTestApi">试连</button>
           </div>
 
-          <label class="lb">豆包角色识别（可选，「纯反推」页用）</label>
-          <input type="password" id="arkKey" placeholder="ARK_API_KEY（已保存时留空不改）">
-          <input type="text" id="arkModel" placeholder="doubao-seed-1-6-vision-250815">
-          <input type="text" id="arkBase" placeholder="https://ark.cn-beijing.volces.com/api/v3">
+          <label class="lb">角色识别（沿用上面这组 API，可选，「纯反推」页用）</label>
+          <p class="hint">认不出角色时，再拿同一套地址 / Key / 模型问一次角色名，不用单独填凭证。
+            想把角色识别单独指到方舟，就在 <code>config.json</code> 的 <code>charid</code> 里写 <code>"source": "ark"</code>。</p>
           <div class="row">
-            <button id="btnSaveArk">保存</button>
             <button id="btnTestArk">试连</button>
-            <button id="btnClearArk">清除 key</button>
           </div>
           <div class="st2" id="arkInfo"></div>
 
@@ -398,7 +395,7 @@
       </div>
 
       <label class="chk" style="margin-top:8px"><input type="checkbox" id="pdCharApi" checked>
-        认不出角色时问豆包</label>
+        认不出角色时问 API 大模型</label>
       <div class="st2" id="pdCharApiInfo"></div>
 
       <div class="row">
@@ -407,10 +404,9 @@
       <div class="st2" id="pdInfo"></div>
 
       <details class="box">
-        <summary>豆包识别设置</summary>
+        <summary>角色识别设置</summary>
         <div class="bd">
-          <p class="hint">凭证走环境变量 <code>ARK_API_KEY</code>，不写进配置文件。模型名可用
-            <code>ARK_MODEL</code> 覆盖，默认 doubao-seed-1-6-vision-250815。</p>
+          <p class="hint">默认沿用「模型与接口设置」里那组 API（地址 / Key / 模型），不用第二份凭证。</p>
           <div class="st2" id="pdArkInfo"></div>
           <div class="row" style="margin-top:8px">
             <button id="pdArkRe">重新检测</button>
@@ -693,7 +689,7 @@ $('#tgCons').addEventListener('change', ()=>{
   api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({tagger:{consensus_only: $('#tgCons').checked}})}).catch(()=>{});
 });
-// 「认不出角色时问豆包」两个面板共用一个配置，勾到哪边都同步
+// 「认不出角色时问 API 大模型」两个面板共用一个配置，勾到哪边都同步
 function saveCharApi(v){
   api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({tagger:{char_api: v}})}).catch(()=>{});
@@ -800,14 +796,13 @@ async function pdInit(){
   if($('#pdArkInfo').textContent) return;
   try{
     const s = await api('/api/charid/status');
-    const srcName = {env:'环境变量 ARK_API_KEY', file:'本地凭据文件', config:'配置文件'}[s.src];
+    const how = s.mode === 'ark' ? '独立方舟通道（charid.source = ark）' : '沿用上面那组 API';
     $('#pdArkInfo').innerHTML = s.has_key
-      ? `已读到 <code>ARK_API_KEY</code>（来自 ${esc(srcName)}） · 模型 <b>${esc(s.model)}</b><br>${esc(s.base)}`
-      : `没读到 key。到「模型与接口设置 → 豆包角色识别」填一次就行，保存后这里点「重新检测」。`
-        + `<br>也支持环境变量 <code>ARK_API_KEY</code>。`;
+      ? `${esc(how)} · 模型 <b>${esc(s.model)}</b><br>${esc(s.base)}`
+      : `API 那组还没填 Key。到「模型与接口设置」填一次，再点「重新检测」。`;
     if(!s.has_key){
       $('#pdCharApi').checked = false;
-      $('#pdCharApiInfo').textContent = '未配置凭证，角色那一步会跳过';
+      $('#pdCharApiInfo').textContent = '未配置 Key，角色那一步会跳过';
     }
   }catch(e){ /* 服务没起来时静默 */ }
 }
@@ -865,8 +860,9 @@ function pdShow(r, wall){
 
   const c = r.char || {}, card = $('#pdCharCard');
   card.hidden = false;
-  if(c.from === 'doubao'){
-    $('#pdCharSrc').textContent = `豆包补的 · ${c.api_ms||0} ms`;
+  if(c.from === 'api' || c.from === 'doubao'){
+    const cut = c.crop && c.crop.ok ? `　已裁人头 ${c.crop.side}px` : '';
+    $('#pdCharSrc').textContent = `API 大模型补的${cut} · ${c.api_ms||0} ms`;
     $('#pdCharBody').innerHTML =
       `<b>${esc(c.tag)}</b>　<span class="st2">${esc(c.character||'')}`
       + (c.work ? ` / ${esc(c.work)}` : '') + `　置信 ${c.confidence}`
@@ -922,9 +918,9 @@ $('#pdArkRe').addEventListener('click', async ()=>{
       $('#pdCharApi').checked = true;
       $('#charApi').checked = true;
       $('#pdCharApiInfo').textContent = ''; $('#charApiInfo').textContent = '';
-      toast('读到 key 了（' + ({env:'环境变量',file:'本地文件',config:'配置文件'}[s.src]||s.src) + '）');
+      toast('读到 key 了（' + (s.mode === 'ark' ? '独立方舟通道' : '沿用 API 通道') + '）');
     }else{
-      toast('还是没读到 key');
+      toast('API 那组还没填 key');
     }
   }catch(e){ toast('检测失败'); }
 });
@@ -1017,48 +1013,27 @@ $('#btnTestApi').addEventListener('click', async ()=>{
   b.disabled=false; b.textContent='试连';
 });
 
-/* ---------- 豆包角色识别 ---------- */
-const ARK_SRC = {env:'环境变量', file:'本地凭据文件', config:'配置文件'};
+/* ---------- 角色识别（默认沿用 API 通道） ---------- */
 async function arkLoad(){
   try{
     const s = await api('/api/charid/status');
-    if(!$('#arkModel').value) $('#arkModel').value = s.model;
-    if(!$('#arkBase').value) $('#arkBase').value = s.base;
-    $('#arkInfo').innerHTML = s.has_key
-      ? `已保存（来自 ${ARK_SRC[s.src] || s.src}，尾号 <b>${esc(s.tail || '****')}</b>）`
-      : `没配 key。不配也能用「纯反推」，只是角色那一步跳过。`;
+    const how = s.mode === 'ark' ? '独立方舟通道' : '沿用上面那组 API';
+    const cut = s.crop && s.crop.enabled
+      ? (s.crop.head_exists ? '裁人头：headhair_y8m（就绪）'
+         : (s.crop.face_exists ? '裁人头：face_yolov8n 兜底（头模型未装）' : '裁人头：模型缺失，按原图发'))
+      : '裁人头：已关闭';
+    $('#arkInfo').innerHTML = (s.has_key
+      ? `${esc(how)} · 模型 <b>${esc(s.model)}</b> · 尾号 <b>${esc(s.tail || '****')}</b><br><span class="st2">${esc(s.base)}</span>`
+      : `API 那组还没填 Key，角色那一步会跳过（其它照常）。`)
+      + `<br><span class="st2">${esc(cut)}</span>`;
     $('#pdArkInfo').textContent = '';
   }catch(e){ /* 忽略 */ }
 }
-$('#btnSaveArk').addEventListener('click', async ()=>{
-  const k = $('#arkKey').value.trim();
-  try{
-    await api('/api/config', {method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({charid: {model: $('#arkModel').value.trim(),
-                                     base_url: $('#arkBase').value.trim()}})});
-    if(k){
-      const r = await api('/api/charid/key', {method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({key: k})});
-      $('#arkKey').value = '';
-      if(r.tail) $('#arkInfo').dataset.tail = r.tail;
-    }
-    toast('已保存'); await arkLoad(); $('#pdArkInfo').textContent = '';
-  }catch(e){ toast('保存失败'); }
-});
-$('#btnClearArk').addEventListener('click', async ()=>{
-  try{
-    await api('/api/charid/key', {method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({key: ''})});
-    $('#arkKey').value=''; toast('key 已清除'); await arkLoad();
-  }catch(e){ toast('清除失败'); }
-});
 $('#btnTestArk').addEventListener('click', async ()=>{
   const b = $('#btnTestArk'); b.disabled=true; b.textContent='试连中…';
   try{
     const r = await api('/api/charid/test', {method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({key: $('#arkKey').value.trim(),
-                            model: $('#arkModel').value.trim(),
-                            base_url: $('#arkBase').value.trim()})});
+      body: JSON.stringify({})});
     if(r.ok){
       toast(`通了 ${r.ms}ms：${r.reply || ''}`);
       $('#arkInfo').innerHTML = `试连成功 · 模型 <b>${esc(r.model)}</b> · ${r.ms} ms`;
@@ -1168,15 +1143,16 @@ function render(r, p){
   }
   $('#promptTxt').textContent = r.prompt || '（没提取到，点下面原始输出看）';
 
-  // 角色：主链路也会读一次（本地 tagger 的 category=4 → 豆包兜底），读不出来就明确标空
+  // 角色：主链路也会读一次（本地 tagger 的 category=4 → API 大模型兜底），读不出来就明确标空
   const ch = r.char;
   const pc = $('#promptChar');
   if(!ch){
     pc.hidden = true; pc.innerHTML = '';
   }else{
     pc.hidden = false;
-    const srcName = ch.from === 'doubao'
-      ? ('豆包认的' + (ch.work ? ' · ' + ch.work : ''))
+    const srcName = (ch.from === 'api' || ch.from === 'doubao')
+      ? ('API 大模型认的' + (ch.work ? ' · ' + ch.work : '')
+         + (ch.crop && ch.crop.ok ? ' · 已裁人头' : ''))
       : (ch.from === 'local' ? '反推模型给的' : '');
     if(ch.tag){
       pc.innerHTML = '角色 <b style="color:#5ec8a0">' + esc(ch.tag) + '</b>'
@@ -1309,8 +1285,8 @@ async function refreshState(){
     $('#pdCharApi').checked = charApiOn;
     api('/api/charid/status').then(st=>{
       if(!st.has_key){
-        $('#charApiInfo').textContent = '没读到 key，角色那一步会跳过（到「模型与接口设置 → 豆包角色识别」填一次）';
-        $('#pdCharApiInfo').textContent = '未配置凭证，角色那一步会跳过';
+        $('#charApiInfo').textContent = 'API 那组还没填 Key，角色那一步会跳过（到「模型与接口设置 → API」填一次）';
+        $('#pdCharApiInfo').textContent = '未配置 Key，角色那一步会跳过';
       }
     }).catch(()=>{});
     state.pure = !!s.tagger?.pure;

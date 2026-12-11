@@ -49,7 +49,9 @@ DEFAULT_CONF = {
             "hf_base": "https://hf-mirror.com",
             "gh_proxy": "https://gh-proxy.com/",
             "proxy": ""},                         # 留空则自动探测 7897/7890 等本地代理
-    "charid": {"model": "doubao-seed-1-6-vision-250815",
+    "charid": {"source": "api",
+               "crop_head": True, "head_conf": 0.25,
+               "model": "doubao-seed-1-6-vision-250815",
                "base_url": "https://ark.cn-beijing.volces.com/api/v3"},
     "tagger": {"model": "", "model2": "", "threshold": 0.35, "threshold2": None,
                "char_threshold": 0.85,
@@ -196,12 +198,12 @@ def _put_char_first(tags: list, tag: str, score: float = 0.0) -> list:
     if hit is not None:
         tags.remove(hit)
         hit["score"] = max(float(hit.get("score") or 0), float(score or 0))
-        hit["status"] = "doubao"
-        hit["src"] = list(dict.fromkeys(list(hit.get("src") or []) + ["Doubao"]))
+        hit["status"] = "api"
+        hit["src"] = list(dict.fromkeys(list(hit.get("src") or []) + ["API 大模型"]))
         tags.insert(0, hit)
     else:
         tags.insert(0, {"tag": tag, "score": float(score or 0), "category": 4,
-                        "src": ["Doubao"], "hits": 1, "status": "doubao", "dropped": False})
+                        "src": ["API 大模型"], "hits": 1, "status": "api", "dropped": False})
     return tags
 
 
@@ -266,7 +268,7 @@ def run_job(job_id: str, req: dict) -> None:
                                    "consensus_only": tr.get("consensus_only"),
                                    "text": tr["text"]}
                     meta_src = "tagger"
-                    # 角色名：和「纯反推」页同一套读取（tagger 的 category=4 → 豆包兜底）
+                    # 角色名：和「纯反推」页同一套读取（tagger 的 category=4 → API 大模型兜底）
                     try:
                         char = charid.pick(
                             tr.get("tags") or [], data_url_bytes(images[0]),
@@ -537,7 +539,14 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(LAST or {})
 
         if path == "/api/charid/status":
-            return self._json(charid.status(load_conf()))
+            cfg = load_conf()
+            d = charid.status(cfg)
+            try:
+                from core import headdet
+                d["crop"] = headdet.status(cfg)
+            except Exception:  # noqa: BLE001
+                d["crop"] = {"enabled": False}
+            return self._json(d)
 
         if path == "/api/env":
             cfg = load_conf()
@@ -759,10 +768,10 @@ class Handler(SimpleHTTPRequestHandler):
             # 角色：与主链路共用 charid.pick，读不出就 from=none / tag=""，界面标空
             char = charid.pick(tags, raw, char_min=char_min, use_api=use_api, cfg=cfg)
             note = ""
-            if char.get("from") == "doubao":
+            if char.get("from") in ("api", "doubao"):
                 tags = _put_char_first(tags, char["tag"], char.get("confidence") or 0)
             elif char.get("from") == "none":
-                note = char.get("api_err") or "反推模型和豆包都没认出角色，角色段留空"
+                note = char.get("api_err") or "反推模型和 API 大模型都没认出角色，角色段留空"
 
             text = ", ".join(t["tag"] for t in tags if not t.get("dropped"))
             return self._json({
